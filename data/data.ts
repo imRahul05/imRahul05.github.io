@@ -1,4 +1,4 @@
-import { SHORTLIST_LAUNCH_VIDEO } from "./media";
+import { SHORTLIST_LAUNCH_VIDEO, VELA_LAUNCH_VIDEO } from "./media";
 
 export interface ProjectData {
   name: string;
@@ -122,7 +122,11 @@ export const DATA = {
       ],
       link: "https://rhl-cli.vercel.app/products/vela",
       image: "/projects/vela.webp",
-      video: "",
+      video: VELA_LAUNCH_VIDEO.src,
+      videoPoster: VELA_LAUNCH_VIDEO.poster,
+      videoLabel: VELA_LAUNCH_VIDEO.description,
+      videoAspect: VELA_LAUNCH_VIDEO.width / VELA_LAUNCH_VIDEO.height,
+      videoHoverPreview: true,
     },
     {
       name: "Shortlist",

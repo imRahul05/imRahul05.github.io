@@ -1,11 +1,14 @@
 /**
- * Large media hosted outside the site build. Files live on the orphan
- * `media/shortlist-launch` branch and are served by jsDelivr pinned to an
- * immutable commit, so they never end up in `dist/` and cache for a year.
+ * Large media hosted outside the site build. Files live on orphan `media/*`
+ * branches and are served by jsDelivr pinned to immutable commits, so they
+ * never end up in `dist/` and cache for a year.
  */
 
 const SHORTLIST_MEDIA_BASE =
   "https://cdn.jsdelivr.net/gh/imRahul05/imRahul05.github.io@781c54b33516b3cb72a454198e13914f4bd3bd54";
+
+const VELA_MEDIA_BASE =
+  "https://cdn.jsdelivr.net/gh/imRahul05/imRahul05.github.io@011b5186f3b81b8954c2e20b4b5f0297f446ef51";
 
 export interface SiteVideo {
   /** Direct MP4 (H.264 + AAC) */
@@ -31,7 +34,19 @@ export const SHORTLIST_LAUNCH_VIDEO: SiteVideo = {
   height: 1080,
 };
 
+export const VELA_LAUNCH_VIDEO: SiteVideo = {
+  src: `${VELA_MEDIA_BASE}/vela-launch.mp4`,
+  poster: `${VELA_MEDIA_BASE}/vela-launch-thumbnail.png`,
+  title: "Vela launch",
+  description:
+    "Vela launch video, 25 seconds, with music. Opens on the MacBook notch showing Claude Code, Antigravity, and Codex with “Your MacBook notch does nothing. ⌃⌥Space — Until Vela.”, then walks through the Multi-Agent Hub with one-keystroke approvals and live Git PRs, the On-Device Meeting Transcriber & Diarization saving summaries to Apple Notes, the Mac & Dev Cleaner Finviz-style Storage Heatmap, and 8 opt-in modular plugins including Smart Clipboard with Vision OCR, AES-256-GCM Phone Companion, and Local Dev Ports, ending on the Vela logo.",
+  durationSeconds: 25,
+  width: 1920,
+  height: 1080,
+};
+
 /** Videos a blog post can embed with an empty ```video:<name>``` fence. */
 export const BLOG_VIDEOS: Record<string, SiteVideo> = {
   "shortlist-launch": SHORTLIST_LAUNCH_VIDEO,
+  "vela-launch": VELA_LAUNCH_VIDEO,
 };
