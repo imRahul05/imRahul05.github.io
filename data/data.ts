@@ -6,6 +6,8 @@ export interface ProjectData {
   description: string;
   tech: string[];
   link?: string;
+  demoUrl?: string;
+  demoLabel?: string;
   sourceUrl?: string;
   blogSlug?: string;
   image?: string;
@@ -107,9 +109,9 @@ export const DATA = {
       tag: "macOS Notch App · Native Swift 6",
       featured: true,
       previewCommand: "⌃⌥Space · localhost:7878/event",
-      previewTagline: "Claude Code · Antigravity · Opt-In Plugins",
+      previewTagline: "Claude Code · Antigravity · 9 Opt-In Plugins",
       description:
-        "A ~1.5 MB native Swift 6 macOS notch companion for AI workflows. Auto-hooks into Claude Code, Antigravity, and Codex, launches any installed browser, runs on-device Apple Intelligence, and expands with opt-in plugins including Smart Clipboard, a Finviz-style Storage Heatmap Cleaner, and an AES-256 encrypted Phone Companion.",
+        "A ~2.3 MB native Swift 6 macOS notch companion (3.8 MB installed, 0% idle CPU) with an interactive browser demo simulator. Auto-hooks into Claude Code, Antigravity, and Codex, runs on-device Apple Intelligence, and expands with 9 opt-in plugins (+~10 KB total) including Agent Handoff, Meeting Transcriber, Smart Clipboard, Storage Heatmap Cleaner, Local Dev Ports, and an AES-256-GCM Phone Companion.",
       tech: [
         "Swift 6",
         "SwiftUI",
@@ -121,6 +123,9 @@ export const DATA = {
         "IOKit",
       ],
       link: "https://rhl-cli.vercel.app/products/vela",
+      demoUrl: "https://rhl-cli.vercel.app/products/vela/demo",
+      demoLabel: "Try Demo",
+      sourceUrl: "https://github.com/imRahul05/vela",
       image: "/projects/vela.webp",
       video: VELA_LAUNCH_VIDEO.src,
       videoPoster: VELA_LAUNCH_VIDEO.poster,

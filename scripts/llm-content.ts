@@ -114,6 +114,7 @@ const profileMarkdown = (): string => {
     lines.push(p.description, "");
     lines.push(`- Tech: ${p.tech.join(", ")}`);
     if (p.link) lines.push(`- Live: ${p.link}`);
+    if (p.demoUrl) lines.push(`- Interactive Demo: ${p.demoUrl}`);
     if (p.sourceUrl) lines.push(`- Source: ${p.sourceUrl}`);
     if (p.video) lines.push(`- Video: ${p.video}`);
     if (p.blogSlug) lines.push(`- Write-up: ${SITE_URL}/blogs/${p.blogSlug}`);
@@ -232,6 +233,8 @@ export const homeStaticHtml = (): string => {
       .map((p) => {
         const links = [
           p.link && `<a href="${p.link}">Live</a>`,
+          p.demoUrl &&
+            `<a href="${p.demoUrl}">${escapeHtml(p.demoLabel ?? "Try Demo")}</a>`,
           p.sourceUrl && `<a href="${p.sourceUrl}">Source</a>`,
           p.blogSlug && `<a href="/blogs/${p.blogSlug}">Write-up</a>`,
         ]
