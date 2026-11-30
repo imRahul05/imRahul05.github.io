@@ -7,6 +7,7 @@ import {
   Github,
   Terminal,
   BookOpen,
+  AppWindow,
 } from "lucide-react";
 import {
   Dialog,
@@ -31,6 +32,8 @@ interface ProjectCardProps {
   description: string;
   tech: string[];
   link?: string;
+  demoUrl?: string;
+  demoLabel?: string;
   sourceUrl?: string;
   blogSlug?: string;
   image?: string;
@@ -58,6 +61,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   description,
   tech,
   link,
+  demoUrl,
+  demoLabel,
   sourceUrl,
   blogSlug,
   image,
@@ -333,6 +338,17 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               >
                 <ExternalLink size={12} />
                 Live
+              </a>
+            )}
+            {demoUrl && (
+              <a
+                href={demoUrl}
+                className="cad-btn inline-flex items-center gap-1.5 border-accent/50 bg-background px-3 py-1.5 font-mono text-[0.7rem] font-medium uppercase tracking-[0.04em] text-accent hover:border-accent hover:bg-accent hover:text-accent-foreground"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <AppWindow size={12} />
+                {demoLabel ?? "Try Demo"}
               </a>
             )}
             {sourceUrl && (
