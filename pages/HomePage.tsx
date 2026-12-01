@@ -7,6 +7,8 @@ import {
   ArrowRight,
   Linkedin,
   BookOpen,
+  Eye,
+  Orbit,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -48,7 +50,39 @@ export const HomePage: React.FC = () => {
   const [isVideoReady, setIsVideoReady] = useState(false);
   const [hasFlippedManually, setHasFlippedManually] = useState(false);
   const [isShowingVideo, setIsShowingVideo] = useState(false);
+  const [isCardHidden, setIsCardHidden] = useState(false);
+  const [isIntroReveal, setIsIntroReveal] = useState<boolean>(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
   const profileVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Brief unobstructed solar system reveal on initial page load, then glide the data card in
+  useEffect(() => {
+    if (!isIntroReveal) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsIntroReveal(false);
+    }, 1350);
+    return () => window.clearTimeout(timer);
+  }, [isIntroReveal]);
+
+  // Allow Escape key to restore the portfolio card when in Solar View
+  useEffect(() => {
+    if (!isCardHidden) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsCardHidden(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isCardHidden]);
   // The flip-side profile video is decorative: request a right-sized copy
   // only once the page has loaded and gone idle, instead of at full size
   // in parallel with the critical resources.
@@ -193,14 +227,76 @@ export const HomePage: React.FC = () => {
     });
   };
 
+  const isSheetHidden = isCardHidden || isIntroReveal;
+
   return (
     <div className="relative min-h-screen [overflow-anchor:none]">
-      {/* 3D wireframe orrery + design-tool viewport chrome */}
-      <OrreryCanvas className="orrery-enter pointer-events-none fixed inset-0 z-0" />
+      {/* Realistic 3D WebGL solar system + design-tool viewport chrome */}
+      <OrreryCanvas
+        interactive={isCardHidden}
+        className={cn(
+          "orrery-enter fixed inset-0 z-0",
+          isCardHidden
+            ? "pointer-events-auto cursor-grab active:cursor-grabbing"
+            : "pointer-events-none",
+        )}
+      />
       <ViewportBackChrome />
       <ViewportFrontChrome />
 
-      <div className="blueprint-sheet relative z-[1] mx-auto min-h-screen max-w-[44rem] px-6 py-16 sm:my-10 sm:px-10 lg:max-w-[48rem] lg:px-14">
+      {/* Toggle button to hide/show the portfolio card and explore the full 3D solar system */}
+      <button
+        type="button"
+        onClick={() => {
+          setIsIntroReveal(false);
+          setIsCardHidden((prev) => !prev);
+        }}
+        aria-pressed={isCardHidden}
+        aria-label={
+          isCardHidden
+            ? "Show portfolio card"
+            : "Hide portfolio card to view full 3D solar system"
+        }
+        className={cn(
+          "cad-btn fixed top-5 right-5 z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/90 px-3 py-1.5 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground backdrop-blur-xl sm:right-[4.8rem]",
+          isCardHidden && "border-accent text-accent",
+        )}
+      >
+        {isCardHidden ? (
+          <>
+            <Eye size={13} className="text-accent" />
+            <span>Show Card</span>
+          </>
+        ) : (
+          <>
+            <Orbit size={13} className="text-accent" />
+            <span>Solar View</span>
+          </>
+        )}
+      </button>
+
+      {/* Subtle interactive hint bar when the data card is hidden */}
+      {isCardHidden && (
+        <div
+          role="status"
+          className="pointer-events-none fixed top-5 left-1/2 z-[890] hidden -translate-x-1/2 items-center gap-2 border border-border-light bg-background/75 px-3 py-1.5 font-mono text-[0.62rem] tracking-[0.08em] text-muted-foreground uppercase backdrop-blur-md md:inline-flex"
+        >
+          <span className="h-1.5 w-1.5 animate-pulse-glow rounded-full bg-accent" />
+          <span>
+            Solar View · Drag planets to collide · Drag space to orbit · Scroll
+            to zoom
+          </span>
+        </div>
+      )}
+
+      <div
+        className={cn(
+          "blueprint-sheet relative z-[1] mx-auto min-h-screen max-w-[44rem] px-6 py-16 transition-[opacity,transform] duration-700 ease-out sm:my-10 sm:px-10 lg:max-w-[48rem] lg:px-14",
+          isSheetHidden
+            ? "pointer-events-none translate-y-3 scale-[0.985] opacity-0"
+            : "translate-y-0 scale-100 opacity-100",
+        )}
+      >
         {/* Registration marks + sheet caption */}
         <span aria-hidden="true" className="reg-mark -top-[7px] -left-[7px]" />
         <span aria-hidden="true" className="reg-mark -top-[7px] -right-[7px]" />
