@@ -1,4 +1,9 @@
 import { SHORTLIST_LAUNCH_VIDEO, VELA_LAUNCH_VIDEO } from "./media";
+import {
+  buildFallbackRelease,
+  type ProjectReleaseConfig,
+  type ProjectReleaseInfo,
+} from "../lib/github-releases";
 
 export interface ProjectData {
   name: string;
@@ -24,7 +29,35 @@ export interface ProjectData {
   featured?: boolean;
   previewCommand?: string;
   previewTagline?: string;
+  /** Live GitHub release config (version + asset size fetched at runtime) */
+  release?: ProjectReleaseConfig;
+  /** Builds the card description from live GitHub release metadata */
+  formatDescription?: (release: ProjectReleaseInfo) => string;
 }
+
+const VELA_RELEASE: ProjectReleaseConfig = {
+  repo: "imRahul05/vela",
+  assetName: "Vela.dmg",
+  assetLabel: "DMG",
+  assetExtension: ".dmg",
+  fallbackVersion: "1.9.0",
+  fallbackBytes: 1_694_765,
+};
+
+const SHORTLIST_RELEASE: ProjectReleaseConfig = {
+  repo: "imRahul05/shortliistt",
+  assetName: "shortlist-extension.zip",
+  assetLabel: "ZIP",
+  assetExtension: ".zip",
+  fallbackVersion: "1.0.14",
+  fallbackBytes: 1_574_586,
+};
+
+const velaDescription = (release: ProjectReleaseInfo): string =>
+  `A ${release.size} native Swift 6 macOS notch companion (0% idle CPU) with an interactive browser demo simulator. Auto-hooks into Claude Code, Antigravity, and Codex, runs on-device Apple Intelligence, and expands with 12 opt-in plugins (+~10 KB total) including Now Playing, Agent Handoff, Meeting Transcriber, Smart Clipboard, Storage Heatmap Cleaner, Local Dev Ports, and an AES-256-GCM Phone Companion.`;
+
+const shortlistDescription = (release: ProjectReleaseInfo): string =>
+  `Free, private ${release.size} Chrome extension that reads any job page, scores your resume against it with a deterministic, explainable matcher, tailors your resume and cover letter live, and autofills applications. No sign-in, no API keys, no server — everything runs in the browser, with optional on-device Gemini Nano.`;
 
 export const DATA = {
   personal: {
@@ -109,9 +142,10 @@ export const DATA = {
       tag: "macOS Notch App · Native Swift 6",
       featured: true,
       previewCommand: "⌃⌥Space · localhost:7878/event",
-      previewTagline: "Claude Code · Antigravity · 9 Opt-In Plugins",
-      description:
-        "A ~2.3 MB native Swift 6 macOS notch companion (3.8 MB installed, 0% idle CPU) with an interactive browser demo simulator. Auto-hooks into Claude Code, Antigravity, and Codex, runs on-device Apple Intelligence, and expands with 9 opt-in plugins (+~10 KB total) including Agent Handoff, Meeting Transcriber, Smart Clipboard, Storage Heatmap Cleaner, Local Dev Ports, and an AES-256-GCM Phone Companion.",
+      previewTagline: "Claude Code · Antigravity · 12 Opt-In Plugins",
+      description: velaDescription(buildFallbackRelease(VELA_RELEASE)),
+      release: VELA_RELEASE,
+      formatDescription: velaDescription,
       tech: [
         "Swift 6",
         "SwiftUI",
@@ -140,8 +174,11 @@ export const DATA = {
       featured: true,
       previewCommand: "Alt+J → match this job",
       previewTagline: "Job Match · Resume Tailor · Autofill · On-device AI",
-      description:
-        "Free, private Chrome extension that reads any job page, scores your resume against it with a deterministic, explainable matcher, tailors your resume and cover letter live, and autofills applications. No sign-in, no API keys, no server — everything runs in the browser, with optional on-device Gemini Nano.",
+      description: shortlistDescription(
+        buildFallbackRelease(SHORTLIST_RELEASE),
+      ),
+      release: SHORTLIST_RELEASE,
+      formatDescription: shortlistDescription,
       tech: [
         "JavaScript",
         "Chrome Extension (MV3)",
