@@ -256,9 +256,9 @@ export const ViewportFrontChrome: React.FC = () => {
           Cam <span ref={camText}>θ 000.0° φ 56.0°</span>
         </div>
         <div>
-          FPS <span ref={fpsText}>60</span> · Canvas2D
+          FPS <span ref={fpsText}>60</span> · WebGL
         </div>
-        <div>Render · Wireframe</div>
+        <div>Render · Solar 3D</div>
         <div>Grid · 20px snap</div>
       </div>
 
