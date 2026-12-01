@@ -25,6 +25,11 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { cdnImage } from "@/lib/cdn";
+import {
+  useProjectRelease,
+  type ProjectReleaseConfig,
+  type ProjectReleaseInfo,
+} from "@/lib/github-releases";
 
 interface ProjectCardProps {
   name: string;
@@ -45,6 +50,8 @@ interface ProjectCardProps {
   tag?: string;
   previewCommand?: string;
   previewTagline?: string;
+  release?: ProjectReleaseConfig;
+  formatDescription?: (release: ProjectReleaseInfo) => string;
 }
 
 /** Hover previews only make sense with a real mouse and motion allowed. */
@@ -74,7 +81,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   tag,
   previewCommand,
   previewTagline,
+  release,
+  formatDescription,
 }) => {
+  const releaseInfo = useProjectRelease(release);
+  const resolvedDescription =
+    releaseInfo && formatDescription
+      ? formatDescription(releaseInfo)
+      : description;
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [isImageLoaded, setIsImageLoaded] = useState(false);
   const [isTechExpanded, setIsTechExpanded] = useState(false);
@@ -277,14 +291,35 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             )}
           </div>
 
-          {tag && (
-            <p className="mb-2 text-[0.7rem] font-medium text-accent/90 dark:text-muted-foreground">
-              {tag}
-            </p>
+          {(tag || releaseInfo) && (
+            <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+              {tag && (
+                <p className="text-[0.7rem] font-medium text-accent/90 dark:text-muted-foreground">
+                  {tag}
+                </p>
+              )}
+              {releaseInfo && (
+                <a
+                  href={releaseInfo.releaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Latest release v${releaseInfo.version} (${releaseInfo.size} ${releaseInfo.assetLabel})`}
+                  className="cad-chip inline-flex items-center gap-1 bg-secondary/70 px-1.5 py-0.5 font-mono text-[0.62rem] tabular-nums text-secondary-foreground transition-colors hover:border-foreground hover:text-foreground"
+                >
+                  <span>v{releaseInfo.version}</span>
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    ·
+                  </span>
+                  <span>
+                    {releaseInfo.size} {releaseInfo.assetLabel}
+                  </span>
+                </a>
+              )}
+            </div>
           )}
 
           <p className="mb-4 line-clamp-3 text-[0.875rem] leading-[1.7] text-secondary-foreground">
-            {description}
+            {resolvedDescription}
           </p>
 
           {/* Tech Stack Badges */}
