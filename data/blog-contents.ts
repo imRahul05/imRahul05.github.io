@@ -2,7 +2,7 @@ export const BLOG_CONTENTS: Record<string, string> = {
   "vela-macos-notch-app-1-69-mb": `
 Forget 120 MB Electron apps for a second—even **native Swift** macOS notch apps and AI-built menu-bar utilities on GitHub commonly ship as **\`5 MB\` to \`15 MB+\`** downloads.
 
-Here is a quick look at real, published GitHub Releases for popular open-source native macOS notch apps:
+Here is a snapshot of published GitHub Release **\`.dmg\` download sizes** for popular open-source native macOS notch apps:
 
 | Open-Source macOS Notch App | Release Checked | Download (\`.dmg\`) |
 | :--- | :--- | :--- |
@@ -11,13 +11,13 @@ Here is a quick look at real, published GitHub Releases for popular open-source 
 | **[boring.notch](https://github.com/TheBoredTeam/boring.notch)** | \`v2.7.3\` | \`9.73 MB\` |
 | **[DynamicNotch](https://github.com/jackson-storm/DynamicNotch)** | \`v1.6.5\` | \`12.20 MB\` |
 
-*(Those are all great native Swift projects—and each makes different trade-offs around universal Intel+Apple Silicon binaries, bundled libraries, and older macOS support.)*
+*(Important caveat: this compares compressed \`.dmg\` downloads, not normalized installed footprints or identical build targets. Those are all great native Swift projects—and each makes different trade-offs around universal Intel + Apple Silicon binaries, bundled dependencies, compression format, code signing/notarization, and older macOS support. Vela is \`arm64\`-only on macOS 26+ and installs at **\`~4.2 MB\`** on disk.)*
 
 I built **Vela**—a macOS notch companion for AI coding agents (Claude Code, Antigravity, Codex, OpenCode, Cursor) with live approvals, universal voice dictation, meeting transcription, a storage heatmap cleaner, smart clipboard with OCR, a phone companion, Now Playing, and a focus timer—and kept the **\`v1.9.0\`** download at **\`1.69 MB\`** (\`~4.2 MB\` installed).
 
-I didn't start as a lifelong Apple ecosystem developer. I built Vela solo alongside AI coding agents, learning macOS internals as I went—asking hard questions about every megabyte, pushing back on bloat, and leaning on what modern macOS already gives you for free.
+I didn't start as a lifelong Apple ecosystem developer. I built Vela solo alongside AI coding agents, learning macOS internals as I went—asking hard questions about every megabyte, pushing back on bloat, and leaning on what modern macOS already ships.
 
-Here is the honest Q&A breakdown of how I got it from **\`4.8 MB\` down to \`1.69 MB\`**—without cutting a single feature.
+Here is the honest Q&A breakdown of how I got the DMG from **\`4.80 MB\` down to \`1.69 MB\`**—without cutting a single feature, along with the real trade-offs that come with it.
 
 ---
 
@@ -26,56 +26,54 @@ Here is the honest Q&A breakdown of how I got it from **\`4.8 MB\` down to \`1.6
 | Stage | Download (\`Vela.dmg\`) | What Changed |
 | :--- | :--- | :--- |
 | Early builds | \`4.80 MB\` | Uncompressed \`.icns\`, unused \`1 MB\` PNG, default Swift release flags, \`zlib\` DMG |
-| Asset & font diet | \`2.30 MB\` | Compressed \`AppIcon.icns\`, removed unused PNG & bundled \`RobotoMono\` \`.ttf\` fonts |
+| Asset & font diet | \`2.30 MB\` | Compressed \`AppIcon.icns\`, removed unused PNG, bundled \`RobotoMono\` \`.ttf\` fonts & misc. resource bloat |
 | Compiler & linker tuning | \`2.20 MB\` | Added \`-Osize\`, \`-Xlinker -dead_strip\`, and \`strip -x\` |
 | **v1.9.0 (Today)** | **\`1.69 MB\`** | Switched DMG compression from \`zlib\` (\`UDZO\`) to \`LZMA\` (\`ULMO\`) |
 
-*(Exact v1.9.0 GitHub Release asset: \`1,694,765\` bytes.)*
+*(Exact v1.9.0 GitHub Release asset: \`1,694,765\` bytes; installed \`Vela.app\` size: \`~4.2 MB\`.)*
 
 ![Vela.dmg size reduction from 4.80 MB early builds down to 1.69 MB in v1.9.0](/blogs/vela-size-diet.webp)
 
 ---
 
-## Q: Why target modern macOS instead of supporting old versions?
+## Q: Why target Apple Silicon & modern macOS instead of older setups?
 
-**Because backward compatibility is one of the biggest hidden sources of app bloat.**
+**Because two separate build decisions—CPU architecture and minimum OS version—are major hidden sources of app bloat.**
 
-Supporting 6-to-8-year-old macOS versions forces you to ship:
-- **Universal fat binaries** (\`arm64\` + Intel \`x86_64\`), which instantly **doubles** your executable size.
-- **Bundled third-party models and libraries** because older macOS releases don't have modern neural speech, on-device LLMs, or modern SwiftUI APIs.
-- **Compatibility shims and fallback UI code** that you have to maintain forever.
+- **Architecture (\`arm64\`-only vs. Universal):** Supporting Intel Macs requires shipping a universal fat binary (\`arm64\` + \`x86_64\`), which roughly **doubles** the compiled executable size—regardless of which macOS version you target.
+- **Deployment target (macOS 26+ vs. older releases):** Supporting 6-to-8-year-old macOS versions forces you to bundle third-party libraries or ML models (because older releases lack modern on-device AI, neural speech, and SwiftUI APIs) and maintain compatibility shims and fallback UI code forever.
 
-By building strictly for **current macOS (macOS 26 on Apple Silicon)**, Vela stays single-architecture (\`arm64\` only) and gets modern AI, neural speech-to-text, Vision OCR, and high-ratio disk compression straight from the OS—at **0 KB** cost to the download.
+By making both choices intentionally—**\`arm64\`-only** and **macOS 26+**—Vela ships a single executable slice and delegates AI, neural speech-to-text, Vision OCR, and high-ratio disk compression to the OS, keeping them at **\`0 KB\` inside the DMG**.
 
 ---
 
 ## Q: Why is Vela 1.69 MB when even other native notch apps are 4–12+ MB?
 
-**Because I didn't bundle third-party frameworks, universal Intel slices, or AI models inside the app.**
+**Because I didn't bundle third-party frameworks, an Intel binary slice, or ML models inside the app bundle.**
 
 By writing Vela strictly in **native Swift 6 + SwiftUI + AppKit** with zero external Swift packages, the entire UI layer is already on every Mac.
 
-Even better, modern macOS already ships world-class engines for almost everything developers usually pull in third-party libraries for:
+For heavier capabilities, Vela leans on frameworks already built into modern macOS—so they add **\`0 KB\` to the DMG** *(note: OS-managed ML models still occupy disk space on the user's Mac once macOS downloads them)*:
 
-- **AI & Text Cleanup (\`0 KB\`):** Apple's on-device [Foundation Models framework](https://developer.apple.com/documentation/foundationmodels) (Apple Intelligence) handles meeting summaries, natural-language notch commands, and opt-in dictation polish.
-- **Voice-to-Text (\`0 KB\`):** macOS 26's neural [SpeechAnalyzer](https://developer.apple.com/documentation/Speech/SpeechAnalyzer) and [SpeechTranscriber](https://developer.apple.com/documentation/Speech/SpeechTranscriber) ([WWDC25 Session 277](https://developer.apple.com/videos/play/wwdc2025/277/)). The OS downloads and manages the neural model via \`AssetInventory\`, so zero megabytes live in the DMG.
-- **Screenshot OCR (\`0 KB\`):** Apple \`Vision\` searches text inside copied screenshots locally.
-- **Speaker Diarization (\`0 KB\`):** Apple \`Accelerate\` runs lightweight acoustic clustering on-device instead of bundling a 200 MB Python/PyTorch model.
-- **Encryption (\`0 KB\`):** Apple \`CryptoKit\` handles AES-256-GCM for Phone Companion relays and SHA-256 verification for the 1-click self-updater.
-- **Battery & Power (\`0 KB\`):** \`IOKit\` delivers hardware power notifications with zero polling.
+- **AI & Text Cleanup (\`0 KB\` in DMG):** Apple's on-device [Foundation Models framework](https://developer.apple.com/documentation/foundationmodels) (Apple Intelligence) handles meeting summaries, natural-language notch commands, and opt-in dictation polish. Availability depends on Apple Intelligence hardware/region eligibility and model download state, so Vela checks availability at runtime and falls back cleanly when unavailable.
+- **Voice-to-Text (\`0 KB\` in DMG):** macOS 26's neural [SpeechAnalyzer](https://developer.apple.com/documentation/Speech/SpeechAnalyzer) and [SpeechTranscriber](https://developer.apple.com/documentation/Speech/SpeechTranscriber) ([WWDC25 Session 277](https://developer.apple.com/videos/play/wwdc2025/277/)). The OS downloads and manages locale-specific neural assets via \`AssetInventory\` outside the app bundle—zero megabytes live in the DMG, though the models still live in OS-managed storage on disk.
+- **Screenshot OCR (\`0 KB\` in DMG):** Apple \`Vision\` searches text inside copied screenshots locally.
+- **Speaker Grouping (\`0 KB\` in DMG):** Rather than bundling a 200 MB Python/PyTorch neural diarization stack, Vela uses a lightweight acoustic heuristic—Apple \`Accelerate\` for RMS/DSP alongside Swift feature extraction (spectral centroid, zero-crossing rate, frequency-band energy ratios) and nearest-centroid voice clustering. It's a pragmatic size trade-off for basic speaker grouping, not a formally benchmarked neural diarizer.
+- **Encryption & Integrity (\`0 KB\` in DMG):** Apple \`CryptoKit\` handles AES-256-GCM for Phone Companion relays and SHA-256 download-integrity checks for the self-updater.
+- **Battery & Power (\`0 KB\` in DMG):** \`IOKit\` delivers hardware power notifications with zero polling.
 
 ![Vela runs on top of six 0 KB native macOS 26 frameworks on Apple Silicon](/blogs/vela-zero-kb-stack.webp)
 
-When you build *with* modern macOS instead of carrying legacy workarounds, your app stays tiny by default.
+When you build *with* modern macOS instead of bundling parallel runtimes, your app bundle stays tiny by default.
 
 ---
 
 ## Q: What were the biggest quick wins on app size?
 
-Honestly? **Assets beat clever code every time.**
+Honestly? **Assets beat clever code every time.** Cutting the early \`4.80 MB\` DMG down to \`2.30 MB\` (\`-2.50 MB\` total) came primarily from three cleanups (with the remaining ~350 KB from miscellaneous cleaned resources and DMG overhead):
 
-1. **Icon & PNG cleanup (\`-2.0 MB\`):** My original \`AppIcon.icns\` was \`1.7 MB\`, and an unused \`VelaIcon.png\` (\`1.0 MB\`) was still sitting in \`Resources/\`. Compressing the icon to \`669 KB\` and deleting the unused PNG cut the DMG nearly in half in five minutes.
-2. **Dropping bundled fonts (\`-154 KB\`):** I had two \`RobotoMono\` \`.ttf\` files bundled just for two secondary windows, while the rest of the notch already used macOS's native **SF Mono** (\`.system(..., design: .monospaced)\`). Switching those two windows to SF Mono saved \`154 KB\`, removed startup font registration I/O, and made the whole app look more cohesive.
+1. **Icon & PNG cleanup (\`~2.0 MB\` saved):** My original \`AppIcon.icns\` was \`1.7 MB\`, and an unused \`VelaIcon.png\` (\`1.0 MB\`) was still sitting in \`Resources/\`. Compressing the icon to \`669 KB\` and deleting the unused PNG cut the DMG nearly in half in five minutes.
+2. **Dropping bundled fonts (\`154 KB\` saved):** I had two \`RobotoMono\` \`.ttf\` files bundled just for two secondary windows, while the rest of the notch already used macOS's native **SF Mono** (\`.system(..., design: .monospaced)\`). Switching those two windows to SF Mono saved \`154 KB\`, removed startup font registration I/O, and made the whole app look more cohesive.
 3. **Zero animation assets (\`0 KB\`):** The full-notch liquid battery fill, concave notch ears, and live voice waveforms are pure SwiftUI vector \`Shape\`s—no Lottie files, no GIFs, no videos.
 
 ---
@@ -100,7 +98,7 @@ My tiny Now Playing helper (\`VelaNowPlaying.dylib\`) gets the exact same treatm
 
 ---
 
-## Q: How did one word drop the download by another ~30%?
+## Q: How did one word drop the download by another ~23%?
 
 In \`scripts/build-dmg.sh\`, I switched macOS's \`hdiutil\` compression format from \`UDZO\` to **\`ULMO\`**:
 
@@ -120,9 +118,9 @@ Both are Apple's 4-letter disk-image format codes inside macOS's built-in \`hdiu
 | Format | Stands For | Compression | Trade-off |
 | :--- | :--- | :--- | :--- |
 | **\`UDZO\`** | **UDIF zlib-compressed image** | \`zlib\` (DEFLATE) | Fast to pack and works on ancient macOS versions, but larger downloads. |
-| **\`ULMO\`** | **UDIF LZMA-compressed image** | \`LZMA\` | **~25–30% smaller** DMG downloads; natively supported on macOS 10.15+ (slightly slower to build, negligible mount difference on Apple Silicon). |
+| **\`ULMO\`** | **UDIF LZMA-compressed image** | \`LZMA\` | **~20–30% smaller** DMG downloads; natively supported on macOS 10.15+ (slightly slower to build, negligible mount difference on Apple Silicon). |
 
-That single word change took Vela's DMG from **\`~2.55 MB\` down to \`1.69 MB\`**. Since I already target modern macOS, there's zero reason to stay on \`UDZO\`.
+That single word change took Vela's tuned \`2.20 MB\` DMG down to **\`1.69 MB\`** (\`~23%\` smaller on this build, and often up to ~30% on larger bundles). Since I already target modern macOS, there's zero reason to stay on \`UDZO\`.
 
 ---
 
@@ -137,17 +135,27 @@ Small disk size means nothing if the app drains your battery. I followed four st
 
 ---
 
+## Known Trade-offs & What's Next
+
+Keeping a solo open-source Mac app this lean comes with honest trade-offs I want to be transparent about:
+
+- **Code signing, notarization, and updater trust:** Vela currently ships with ad-hoc signing (\`codesign --sign -\`) rather than an Apple Developer ID certificate and notarization, and the self-updater fetches both the DMG and its SHA-256 checksum from the same GitHub Release. A same-channel SHA-256 verifies download integrity against corruption—not publisher authenticity against a compromised release channel. Moving to Developer ID signing, notarization, and cryptographically signed updates (e.g., EdDSA) is the next real security milestone.
+- **Heuristic speaker grouping:** The lightweight \`Accelerate\` + Swift clustering pass avoids a 200 MB model dependency, but it has not been formally benchmarked on overlapping speech, similar voices, or noisy rooms.
+- **DMG size vs. total footprint:** \`1.69 MB\` is the compressed installer download; installed \`Vela.app\` is \`~4.2 MB\`, plus any OS-managed speech or Apple Intelligence assets macOS caches separately.
+
+---
+
 ## The Takeaway
 
 You don't need years of macOS experience to ship a featherweight Mac app—especially when you pair curiosity with AI coding agents and actually audit what they build. Just stick to a simple checklist:
 
-1. **Target modern macOS & use the OS first** (SwiftUI, Vision, Speech, CryptoKit, FoundationModels).
+1. **Be deliberate about architecture & OS target** (\`arm64\`-only + native SwiftUI, Vision, Speech, CryptoKit, FoundationModels).
 2. **Audit your \`Resources/\` folder** before touching compiler flags.
 3. **Build with \`-Osize\`, \`-dead_strip\`, and \`strip -x\`** (keep crash logs readable!).
 4. **Pack your DMG with \`-format ULMO\`**.
 5. **Keep idle work at zero**—only run timers, views, and listeners when the user actually needs them.
 
-The result: a full AI developer hub, voice dictation tool, meeting transcriber, and disk cleaner that downloads faster than a single high-res screenshot—**\`1.69 MB\`**.
+The result: a full AI developer hub, voice dictation tool, meeting transcriber, and disk cleaner that downloads in **\`1.69 MB\`** (\`~4.2 MB\` installed)—faster than a single high-res screenshot.
 
 ---
 
