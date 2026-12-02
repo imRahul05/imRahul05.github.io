@@ -1,19 +1,122 @@
-import {
-  ASTEROID_FRAG,
-  ASTEROID_VERT,
-  CORONA_FRAG,
-  CORONA_VERT,
-  NEBULA_FRAG,
-  NEBULA_VERT,
-  PLANET_FRAG,
-  PLANET_VERT,
-  POINTS_FRAG,
-  POINTS_VERT,
-  RING_FRAG,
-  RING_VERT,
-  SUN_FRAG,
-  SUN_VERT,
-} from "./solarShaders";
+import { createSolarShaders } from "./solarShaders";
+import type { QualityTier } from "./solarShaders";
+
+export type { QualityTier };
+
+export interface QualityProfile {
+  tier: QualityTier;
+  maxDpr: number;
+  targetFps: number; // 0 = uncapped
+  sphereLat: number;
+  sphereLon: number;
+  ringSegments: number;
+  starCount: number;
+  dustCount: number;
+  asteroidCount: number;
+  subdivideAsteroids: boolean;
+  enableNebula: boolean;
+  antialias: boolean;
+}
+
+const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
+  low: {
+    tier: "low",
+    maxDpr: 0.85,
+    targetFps: 30,
+    sphereLat: 14,
+    sphereLon: 18,
+    ringSegments: 32,
+    starCount: 220,
+    dustCount: 120,
+    asteroidCount: 44,
+    subdivideAsteroids: false,
+    enableNebula: false,
+    antialias: false,
+  },
+  medium: {
+    tier: "medium",
+    maxDpr: 1.15,
+    targetFps: 45,
+    sphereLat: 20,
+    sphereLon: 26,
+    ringSegments: 48,
+    starCount: 420,
+    dustCount: 260,
+    asteroidCount: 92,
+    subdivideAsteroids: false,
+    enableNebula: true,
+    antialias: true,
+  },
+  high: {
+    tier: "high",
+    maxDpr: 1.5,
+    targetFps: 0,
+    sphereLat: 28,
+    sphereLon: 36,
+    ringSegments: 64,
+    starCount: 720,
+    dustCount: 480,
+    asteroidCount: 160,
+    subdivideAsteroids: true,
+    enableNebula: true,
+    antialias: true,
+  },
+};
+
+interface NavigatorWithDeviceMemory extends Navigator {
+  deviceMemory?: number;
+}
+
+const detectQualityTier = (
+  gl: WebGLRenderingContext,
+  isMobile: boolean,
+): QualityTier => {
+  const nav = navigator as NavigatorWithDeviceMemory;
+  const cores = nav.hardwareConcurrency ?? 4;
+  const memoryGb = nav.deviceMemory ?? 8;
+  const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+
+  let gpuRenderer = "";
+  const debugExt = gl.getExtension("WEBGL_debug_renderer_info");
+  if (debugExt) {
+    const raw = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
+    if (typeof raw === "string") {
+      gpuRenderer = raw.toLowerCase();
+    }
+  }
+
+  const isSoftwareGpu =
+    /swiftshader|llvmpipe|software|mesa offscreen|microsoft basic/.test(
+      gpuRenderer,
+    );
+  const isLowEndMobileGpu =
+    /mali-4|mali-t|mali-g3|mali-g5|adreno \(tm\) [345]|adreno \(tm\) 6[012]|powervr|imgtec/.test(
+      gpuRenderer,
+    );
+  const isOlderIntegratedGpu =
+    /intel.*(hd graphics|uhd graphics [56]|iris 5|iris 6)/.test(gpuRenderer);
+
+  if (
+    isSoftwareGpu ||
+    isLowEndMobileGpu ||
+    (isMobile && (cores <= 4 || memoryGb <= 4 || window.innerWidth <= 430)) ||
+    (coarsePointer && memoryGb <= 4)
+  ) {
+    return "low";
+  }
+
+  if (
+    isMobile ||
+    coarsePointer ||
+    isOlderIntegratedGpu ||
+    cores <= 4 ||
+    memoryGb <= 4
+  ) {
+    return "medium";
+  }
+
+  return "high";
+};
 
 export const ASTEROID_BELT_RADIUS = 1.12;
 export const ASTEROID_BELT_INCLINATION = (4.2 * Math.PI) / 180;
@@ -587,7 +690,10 @@ interface AsteroidMeshData {
  * smooth-shaded rocky asteroids (subdivided 80-face icosphere per boulder)
  * orbiting and tumbling across a natural, wide 3D asteroid belt.
  */
-const buildAsteroidBeltMesh = (count: number): AsteroidMeshData => {
+const buildAsteroidBeltMesh = (
+  count: number,
+  subdivide: boolean,
+): AsteroidMeshData => {
   const rand = mulberry32(314159);
 
   // Build 1x-subdivided unit icosphere (42 vertices, 80 faces) for organic rocky shapes
@@ -654,11 +760,17 @@ const buildAsteroidBeltMesh = (count: number): AsteroidMeshData => {
   };
 
   const faces: Array<[number, number, number]> = [];
-  for (const [a, b, c] of icoFaces) {
-    const ab = getMidpoint(a, b);
-    const bc = getMidpoint(b, c);
-    const ca = getMidpoint(c, a);
-    faces.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+  if (subdivide) {
+    for (const [a, b, c] of icoFaces) {
+      const ab = getMidpoint(a, b);
+      const bc = getMidpoint(b, c);
+      const ca = getMidpoint(c, a);
+      faces.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+    }
+  } else {
+    for (const f of icoFaces) {
+      faces.push(f);
+    }
   }
 
   // Authentic muted asteroid albedos (C-type dark carbonaceous, S-type basaltic silicate, M-type iron)
@@ -868,6 +980,7 @@ const createProgram = (
 // =========================================================================
 
 export interface SolarWebGLRenderer {
+  profile: QualityProfile;
   resize: (width: number, height: number, dpr: number) => void;
   render: (
     camera: SolarCamera,
@@ -971,22 +1084,30 @@ export const createSolarWebGLRenderer = (
 ): SolarWebGLRenderer | null => {
   const gl = canvas.getContext("webgl", {
     alpha: true,
-    antialias: true,
+    antialias: !isMobile,
     depth: true,
-    powerPreference: "high-performance",
+    powerPreference: isMobile ? "default" : "high-performance",
     premultipliedAlpha: false,
   });
   if (!gl) {
     return null;
   }
 
-  const sunProg = createProgram(gl, SUN_VERT, SUN_FRAG);
-  const coronaProg = createProgram(gl, CORONA_VERT, CORONA_FRAG);
-  const planetProg = createProgram(gl, PLANET_VERT, PLANET_FRAG);
-  const ringProg = createProgram(gl, RING_VERT, RING_FRAG);
-  const pointsProg = createProgram(gl, POINTS_VERT, POINTS_FRAG);
-  const nebulaProg = createProgram(gl, NEBULA_VERT, NEBULA_FRAG);
-  const asteroidProg = createProgram(gl, ASTEROID_VERT, ASTEROID_FRAG);
+  const tier = detectQualityTier(gl, isMobile);
+  const profile = QUALITY_PROFILES[tier];
+  const shaders = createSolarShaders(tier);
+
+  const sunProg = createProgram(gl, shaders.sunVert, shaders.sunFrag);
+  const coronaProg = createProgram(gl, shaders.coronaVert, shaders.coronaFrag);
+  const planetProg = createProgram(gl, shaders.planetVert, shaders.planetFrag);
+  const ringProg = createProgram(gl, shaders.ringVert, shaders.ringFrag);
+  const pointsProg = createProgram(gl, shaders.pointsVert, shaders.pointsFrag);
+  const nebulaProg = createProgram(gl, shaders.nebulaVert, shaders.nebulaFrag);
+  const asteroidProg = createProgram(
+    gl,
+    shaders.asteroidVert,
+    shaders.asteroidFrag,
+  );
 
   if (
     !sunProg ||
@@ -1102,7 +1223,7 @@ export const createSolarWebGLRenderer = (
   };
 
   // --- Buffers ---
-  const sphere = buildSphere(isMobile ? 22 : 36, isMobile ? 28 : 48);
+  const sphere = buildSphere(profile.sphereLat, profile.sphereLon);
   const sphereVbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, sphereVbo);
   gl.bufferData(gl.ARRAY_BUFFER, sphere.positions, gl.STATIC_DRAW);
@@ -1111,7 +1232,7 @@ export const createSolarWebGLRenderer = (
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIbo);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, sphere.indices, gl.STATIC_DRAW);
 
-  const ring = buildAnnulus(1.38, 2.38, isMobile ? 48 : 84);
+  const ring = buildAnnulus(1.38, 2.38, profile.ringSegments);
   const ringPosVbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, ringPosVbo);
   gl.bufferData(gl.ARRAY_BUFFER, ring.positions, gl.STATIC_DRAW);
@@ -1149,12 +1270,15 @@ export const createSolarWebGLRenderer = (
     return { pos, col, size, phase, count: cloud.count };
   };
 
-  const starCloud = createCloudBuffers(buildStarfield(isMobile ? 340 : 880));
+  const starCloud = createCloudBuffers(buildStarfield(profile.starCount));
   const asteroidCloud = createCloudBuffers(
-    buildAsteroidBelt(isMobile ? 220 : 680),
+    buildAsteroidBelt(profile.dustCount),
   );
 
-  const asteroidMesh = buildAsteroidBeltMesh(isMobile ? 120 : 240);
+  const asteroidMesh = buildAsteroidBeltMesh(
+    profile.asteroidCount,
+    profile.subdivideAsteroids,
+  );
   const astLocalPosVbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, astLocalPosVbo);
   gl.bufferData(gl.ARRAY_BUFFER, asteroidMesh.localPos, gl.STATIC_DRAW);
@@ -1245,8 +1369,8 @@ export const createSolarWebGLRenderer = (
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.BLEND);
 
-    // 1. Milky Way cosmic dust veil (dark mode only)
-    if (state.isDark) {
+    // 1. Milky Way cosmic dust veil (dark mode, skipped on low tier to save full-screen fill rate)
+    if (state.isDark && profile.enableNebula) {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -1587,5 +1711,5 @@ export const createSolarWebGLRenderer = (
     });
   };
 
-  return { resize, render, dispose };
+  return { profile, resize, render, dispose };
 };

@@ -1,5 +1,6 @@
 import { onThemeChange } from "@/lib/theme";
-import React, { useEffect, useRef } from "react";
+import type React from "react";
+import { useEffect, useRef } from "react";
 import { DATA } from "../../data/data";
 import { ORRERY_FOCUS_EVENT, orreryState } from "./orreryState";
 import {
@@ -94,7 +95,10 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
 
     let width = 0;
     let height = 0;
-    let dpr = 1;
+    let hudDpr = 1;
+    let glDpr = 1;
+    let renderScale = 1;
+    let hudDirty = true;
     let fg: RGB = [10, 10, 10];
     let bg: RGB = [248, 248, 248];
     let accent: RGB = [0, 107, 255];
@@ -109,18 +113,28 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       isDark = document.documentElement.classList.contains("dark");
     };
 
+    const resizeWebGL = () => {
+      const maxDpr = glRenderer?.profile.maxDpr ?? (width < 768 ? 1 : 1.5);
+      glDpr = Math.max(
+        0.5,
+        Math.min(window.devicePixelRatio || 1, maxDpr) * renderScale,
+      );
+      glRenderer?.resize(width, height, glDpr);
+    };
+
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1.25 : 2);
+      hudDpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1 : 1.5);
 
-      hudCanvas.width = Math.round(width * dpr);
-      hudCanvas.height = Math.round(height * dpr);
+      hudCanvas.width = Math.round(width * hudDpr);
+      hudCanvas.height = Math.round(height * hudDpr);
       hudCanvas.style.width = `${width}px`;
       hudCanvas.style.height = `${height}px`;
       currentFont = "";
+      hudDirty = true;
 
-      glRenderer?.resize(width, height, dpr);
+      resizeWebGL();
     };
 
     // Pointer (smoothed), interactive orbit/zoom, planet drag & collision destruction
@@ -248,7 +262,8 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       t: number,
     ) => {
       const shards: DebrisShard[] = [];
-      const shardCount = width < 768 ? 55 : 105;
+      const shardCount =
+        glRenderer?.profile.tier === "low" || width < 768 ? 45 : 95;
       for (let i = 0; i < shardCount; i++) {
         const u = Math.random() * 2 - 1;
         const th = Math.random() * TAU;
@@ -362,6 +377,46 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       }
     };
 
+    // Pinch-to-zoom state for mobile Solar View
+    let pinchStartDist = 0;
+    const onTouchStart = (e: TouchEvent) => {
+      if (!interactiveRef.current || e.touches.length !== 2) {
+        return;
+      }
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDist = Math.hypot(dx, dy);
+      isDraggingCamera = false;
+      draggedPlanet = null;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (
+        !interactiveRef.current ||
+        e.touches.length !== 2 ||
+        !pinchStartDist
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const delta = pinchStartDist - dist;
+      pinchStartDist = dist;
+      targetUserZoom = Math.max(
+        -1.6,
+        Math.min(1.65, targetUserZoom + delta * 0.008),
+      );
+      if (reduceMotion) {
+        requestDraw();
+      }
+    };
+
+    const onTouchEnd = () => {
+      pinchStartDist = 0;
+    };
+
     const onWheel = (e: WheelEvent) => {
       if (!interactiveRef.current) {
         return;
@@ -466,7 +521,18 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       orreryState.yaw = yaw;
       orreryState.pitch = pitch;
 
-      return { cosY, sinY, cosP, sinP, camDist, F, width, height, cy, dpr };
+      return {
+        cosY,
+        sinY,
+        cosP,
+        sinP,
+        camDist,
+        F,
+        width,
+        height,
+        cy,
+        dpr: glDpr,
+      };
     };
 
     const project = (x: number, y: number, z: number): Vec4 => {
@@ -720,302 +786,345 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         });
       }
 
-      // 2. Render synchronized 2D HUD, hover reticles & 3D collision explosions
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      if (!glRenderer) {
-        drawFallback2D(t);
-      }
-
       const mobile = width < 768;
+      const needsHud =
+        !glRenderer ||
+        !mobile ||
+        interactiveRef.current ||
+        explosions.length > 0 ||
+        focused !== null;
 
-      // ---- Planet focus reticles & CAD labels -------------------------
-      bodies.forEach((b) => {
-        const scale = getBodyScale(b.name, t);
-        if (scale < 0.15) {
-          return;
+      // 2. Render synchronized 2D HUD, hover reticles & 3D collision explosions
+      // Skip 2D canvas work completely on mobile when covered by the card
+      if (!needsHud) {
+        if (hudDirty) {
+          ctx.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
+          ctx.clearRect(0, 0, width, height);
+          hudDirty = false;
         }
-        const a = b.phase + t * b.speed;
-        const wp = getEffectiveBodyPos(b, t);
-        const p = project(wp[0], wp[1], wp[2]);
-        const isFocused = focused === b.name;
-        const isGrabbed = draggedPlanet === b.name;
-        const isHovered =
-          interactiveRef.current && hoveredPlanet === b.name && !draggedPlanet;
-        const dim = focused && !isFocused ? 1 - focusGlow * 0.65 : 1;
-        const da = depthAlpha(p[2]) * dim * scale;
-        const r = Math.max(4, b.size * scale * p[3]);
+      } else {
+        hudDirty = true;
+        ctx.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
 
-        // Focus / drag / hover targeting reticle
-        if (isFocused || isGrabbed || isHovered) {
-          const rr = r * (b.ringed ? 1.65 : 1.18) + 8 + Math.sin(t * 4) * 1.5;
-          const arm = 6;
-          ctx.strokeStyle = rgba(
-            isGrabbed ? [255, 168, 64] : accent,
-            isFocused ? focusGlow : isGrabbed ? 0.95 : 0.65,
-          );
-          ctx.lineWidth = isGrabbed ? 1.8 : 1.4;
-          for (const [sx, sy] of [
-            [-1, -1],
-            [1, -1],
-            [1, 1],
-            [-1, 1],
-          ]) {
+        if (!glRenderer) {
+          drawFallback2D(t);
+        }
+
+        // ---- Planet focus reticles & CAD labels -------------------------
+        bodies.forEach((b) => {
+          const scale = getBodyScale(b.name, t);
+          if (scale < 0.15) {
+            return;
+          }
+          const a = b.phase + t * b.speed;
+          const wp = getEffectiveBodyPos(b, t);
+          const p = project(wp[0], wp[1], wp[2]);
+          const isFocused = focused === b.name;
+          const isGrabbed = draggedPlanet === b.name;
+          const isHovered =
+            interactiveRef.current &&
+            hoveredPlanet === b.name &&
+            !draggedPlanet;
+          const dim = focused && !isFocused ? 1 - focusGlow * 0.65 : 1;
+          const da = depthAlpha(p[2]) * dim * scale;
+          const r = Math.max(4, b.size * scale * p[3]);
+
+          // Focus / drag / hover targeting reticle
+          if (isFocused || isGrabbed || isHovered) {
+            const rr = r * (b.ringed ? 1.65 : 1.18) + 8 + Math.sin(t * 4) * 1.5;
+            const arm = 6;
+            ctx.strokeStyle = rgba(
+              isGrabbed ? [255, 168, 64] : accent,
+              isFocused ? focusGlow : isGrabbed ? 0.95 : 0.65,
+            );
+            ctx.lineWidth = isGrabbed ? 1.8 : 1.4;
+            for (const [sx, sy] of [
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1],
+            ]) {
+              ctx.beginPath();
+              ctx.moveTo(p[0] + sx * rr, p[1] + sy * (rr - arm));
+              ctx.lineTo(p[0] + sx * rr, p[1] + sy * rr);
+              ctx.lineTo(p[0] + sx * (rr - arm), p[1] + sy * rr);
+              ctx.stroke();
+            }
+          }
+
+          // CAD-style leader annotation
+          if (!mobile || isFocused || isGrabbed) {
+            const dir = p[0] >= cx ? 1 : -1;
+            const offset = r * (b.ringed ? 1.45 : 1.05) + 12;
+            const lx = p[0] + dir * offset;
+            const ly = p[1] - offset * 0.85;
+            const shelf = 10;
             ctx.beginPath();
-            ctx.moveTo(p[0] + sx * rr, p[1] + sy * (rr - arm));
-            ctx.lineTo(p[0] + sx * rr, p[1] + sy * rr);
-            ctx.lineTo(p[0] + sx * (rr - arm), p[1] + sy * rr);
+            ctx.moveTo(p[0] + dir * r * 0.8, p[1] - r * 0.72);
+            ctx.lineTo(lx, ly);
+            ctx.lineTo(lx + dir * shelf, ly);
+            ctx.strokeStyle = rgba(isFocused ? accent : fg, 0.36 * da);
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.textAlign = dir > 0 ? "left" : "right";
+            setFont(monoFont(isFocused ? 11 : 10, isFocused ? 600 : 500));
+            ctx.fillStyle = rgba(
+              isFocused ? accent : fg,
+              (isFocused ? 1 : 0.68) * da,
+            );
+            ctx.fillText(b.name.toUpperCase(), lx + dir * (shelf + 4), ly + 3);
+            setFont(monoFont(8.5, 400));
+            ctx.fillStyle = rgba(fg, 0.36 * da);
+            const deg = ((((a * 180) / Math.PI) % 360) + 360) % 360;
+            ctx.fillText(
+              isGrabbed
+                ? "DRAGGING · COLLIDE!"
+                : `r ${b.orbit.toFixed(2)} AU · θ ${deg.toFixed(0).padStart(3, "0")}°`,
+              lx + dir * (shelf + 4),
+              ly + 14,
+            );
+          }
+        });
+
+        // ---- 3D Planetary Collision Destruction FX ----------------------
+        for (let eIdx = explosions.length - 1; eIdx >= 0; eIdx--) {
+          const exp = explosions[eIdx];
+          const age = t - exp.startTime;
+          if (age > 4.6) {
+            explosions.splice(eIdx, 1);
+            continue;
+          }
+
+          const cp = project(exp.center[0], exp.center[1], exp.center[2]);
+          const pxPerUnit = cp[3];
+
+          ctx.save();
+          ctx.globalCompositeOperation = isDark ? "lighter" : "source-over";
+
+          // 1) Blinding white-hot impact flash & expanding plasma fireball
+          if (age < 1.35) {
+            const u = age / 1.35;
+            const flashR = Math.max(
+              6,
+              exp.maxRadius * (0.18 + Math.pow(u, 0.42) * 1.15) * pxPerUnit,
+            );
+            const alpha = Math.pow(1 - u, 1.8);
+            const g = ctx.createRadialGradient(
+              cp[0],
+              cp[1],
+              0,
+              cp[0],
+              cp[1],
+              flashR,
+            );
+            g.addColorStop(
+              0,
+              `rgba(255, 255, 245, ${(alpha * 0.98).toFixed(3)})`,
+            );
+            g.addColorStop(
+              0.25,
+              `rgba(255, 210, 105, ${(alpha * 0.85).toFixed(3)})`,
+            );
+            g.addColorStop(
+              0.55,
+              `rgba(255, 92, 24, ${(alpha * 0.52).toFixed(3)})`,
+            );
+            g.addColorStop(1, "rgba(180, 24, 0, 0)");
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(cp[0], cp[1], flashR, 0, TAU);
+            ctx.fill();
+          }
+
+          // 2) Dual 3D expanding fiery shockwave rings
+          if (age < 1.8) {
+            const u = age / 1.8;
+            const ringR = exp.maxRadius * (0.12 + Math.pow(u, 0.55) * 1.65);
+            const ringAlpha = Math.pow(1 - u, 1.5);
+            const cosT = Math.cos(exp.tilt);
+            const sinT = Math.sin(exp.tilt);
+
+            ctx.beginPath();
+            const segs = 48;
+            for (let s = 0; s <= segs; s++) {
+              const ang = (s / segs) * TAU;
+              const lx = Math.cos(ang) * ringR;
+              const lz = Math.sin(ang) * ringR;
+              const ry = lx * sinT;
+              const rx = lx * cosT;
+              const sp = project(
+                exp.center[0] + rx,
+                exp.center[1] + ry,
+                exp.center[2] + lz,
+              );
+              if (s === 0) {
+                ctx.moveTo(sp[0], sp[1]);
+              } else {
+                ctx.lineTo(sp[0], sp[1]);
+              }
+            }
+            ctx.strokeStyle = `rgba(255, 195, 92, ${(ringAlpha * 0.9).toFixed(3)})`;
+            ctx.lineWidth = Math.max(1, (1 - u) * 4.5);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(255, 110, 32, ${(ringAlpha * 0.55).toFixed(3)})`;
+            ctx.lineWidth = Math.max(1.5, (1 - u) * 11);
             ctx.stroke();
           }
+
+          // 3) 3D molten ejecta & shattered planetary crust fragments
+          for (let sIdx = 0; sIdx < exp.shards.length; sIdx++) {
+            const sh = exp.shards[sIdx];
+            if (age > sh.maxLife) {
+              continue;
+            }
+            sh.pos[0] += sh.vel[0] * dt;
+            sh.pos[1] += sh.vel[1] * dt;
+            sh.pos[2] += sh.vel[2] * dt;
+            // Gentle solar gravity tug on flying debris
+            const rSun = Math.max(
+              0.25,
+              Math.hypot(sh.pos[0], sh.pos[1], sh.pos[2]),
+            );
+            const grav = (0.045 / (rSun * rSun)) * dt;
+            sh.vel[0] -= (sh.pos[0] / rSun) * grav;
+            sh.vel[1] -= (sh.pos[1] / rSun) * grav;
+            sh.vel[2] -= (sh.pos[2] / rSun) * grav;
+
+            const sp = project(sh.pos[0], sh.pos[1], sh.pos[2]);
+            const lifeFrac = age / sh.maxLife;
+            const alpha = Math.pow(1 - lifeFrac, 1.35);
+            const cool = Math.max(0, sh.heat * (1 - lifeFrac * 1.15));
+
+            // Blend from white-hot magma -> fiery orange -> planet crust color
+            const rCol = Math.min(
+              255,
+              Math.round(sh.color[0] * (1 - cool) + 255 * cool),
+            );
+            const gCol = Math.min(
+              255,
+              Math.round(sh.color[1] * (1 - cool) + (115 + 135 * cool) * cool),
+            );
+            const bCol = Math.min(
+              255,
+              Math.round(sh.color[2] * (1 - cool) + 45 * cool * cool),
+            );
+
+            const rad = Math.max(1, sh.size * (1 - lifeFrac * 0.45));
+            ctx.fillStyle = `rgba(${rCol},${gCol},${bCol},${alpha.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(sp[0], sp[1], rad, 0, TAU);
+            ctx.fill();
+
+            // Hot trailing ember streak for fast-moving molten chunks
+            if (cool > 0.35 && lifeFrac < 0.7) {
+              const tail = project(
+                sh.pos[0] - sh.vel[0] * 0.045,
+                sh.pos[1] - sh.vel[1] * 0.045,
+                sh.pos[2] - sh.vel[2] * 0.045,
+              );
+              ctx.strokeStyle = `rgba(255, 145, 48, ${(alpha * 0.55).toFixed(3)})`;
+              ctx.lineWidth = Math.max(0.8, rad * 0.7);
+              ctx.beginPath();
+              ctx.moveTo(sp[0], sp[1]);
+              ctx.lineTo(tail[0], tail[1]);
+              ctx.stroke();
+            }
+          }
+
+          ctx.restore();
         }
 
-        // CAD-style leader annotation
-        if (!mobile || isFocused || isGrabbed) {
-          const dir = p[0] >= cx ? 1 : -1;
-          const offset = r * (b.ringed ? 1.45 : 1.05) + 12;
-          const lx = p[0] + dir * offset;
-          const ly = p[1] - offset * 0.85;
-          const shelf = 10;
+        // ---- View gizmo (bottom-left) -----------------------------------
+        if (!mobile) {
+          const gx = 56;
+          const gy = height - 64;
+          const L = 26;
+          const axes: Array<{ v: Vec3; label: string; color: RGB }> = [
+            { v: [1, 0, 0], label: "X", color: [235, 87, 87] },
+            { v: [0, 1, 0], label: "Y", color: [76, 190, 110] },
+            { v: [0, 0, 1], label: "Z", color: accent },
+          ];
           ctx.beginPath();
-          ctx.moveTo(p[0] + dir * r * 0.8, p[1] - r * 0.72);
-          ctx.lineTo(lx, ly);
-          ctx.lineTo(lx + dir * shelf, ly);
-          ctx.strokeStyle = rgba(isFocused ? accent : fg, 0.36 * da);
+          ctx.arc(gx, gy, L + 10, 0, TAU);
+          ctx.fillStyle = rgba(bg, 0.6);
+          ctx.fill();
+          ctx.strokeStyle = rgba(fg, 0.15);
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          ctx.textAlign = dir > 0 ? "left" : "right";
-          setFont(monoFont(isFocused ? 11 : 10, isFocused ? 600 : 500));
-          ctx.fillStyle = rgba(
-            isFocused ? accent : fg,
-            (isFocused ? 1 : 0.68) * da,
-          );
-          ctx.fillText(b.name.toUpperCase(), lx + dir * (shelf + 4), ly + 3);
-          setFont(monoFont(8.5, 400));
-          ctx.fillStyle = rgba(fg, 0.36 * da);
-          const deg = ((((a * 180) / Math.PI) % 360) + 360) % 360;
-          ctx.fillText(
-            isGrabbed
-              ? "DRAGGING · COLLIDE!"
-              : `r ${b.orbit.toFixed(2)} AU · θ ${deg.toFixed(0).padStart(3, "0")}°`,
-            lx + dir * (shelf + 4),
-            ly + 14,
-          );
-        }
-      });
+          const proj = axes
+            .map((ax) => {
+              const [x, y, z] = ax.v;
+              const x1 = x * cosY - z * sinY;
+              const z1 = x * sinY + z * cosY;
+              const y2 = y * cosP + z1 * sinP;
+              const z2 = -y * sinP + z1 * cosP;
+              return { ...ax, sx: gx + x1 * L, sy: gy - y2 * L, z: z2 };
+            })
+            .sort((a, b) => b.z - a.z);
 
-      // ---- 3D Planetary Collision Destruction FX ----------------------
-      for (let eIdx = explosions.length - 1; eIdx >= 0; eIdx--) {
-        const exp = explosions[eIdx];
-        const age = t - exp.startTime;
-        if (age > 4.6) {
-          explosions.splice(eIdx, 1);
-          continue;
-        }
-
-        const cp = project(exp.center[0], exp.center[1], exp.center[2]);
-        const pxPerUnit = cp[3];
-
-        ctx.save();
-        ctx.globalCompositeOperation = isDark ? "lighter" : "source-over";
-
-        // 1) Blinding white-hot impact flash & expanding plasma fireball
-        if (age < 1.35) {
-          const u = age / 1.35;
-          const flashR = Math.max(
-            6,
-            exp.maxRadius * (0.18 + Math.pow(u, 0.42) * 1.15) * pxPerUnit,
-          );
-          const alpha = Math.pow(1 - u, 1.8);
-          const g = ctx.createRadialGradient(
-            cp[0],
-            cp[1],
-            0,
-            cp[0],
-            cp[1],
-            flashR,
-          );
-          g.addColorStop(
-            0,
-            `rgba(255, 255, 245, ${(alpha * 0.98).toFixed(3)})`,
-          );
-          g.addColorStop(
-            0.25,
-            `rgba(255, 210, 105, ${(alpha * 0.85).toFixed(3)})`,
-          );
-          g.addColorStop(
-            0.55,
-            `rgba(255, 92, 24, ${(alpha * 0.52).toFixed(3)})`,
-          );
-          g.addColorStop(1, "rgba(180, 24, 0, 0)");
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(cp[0], cp[1], flashR, 0, TAU);
-          ctx.fill();
-        }
-
-        // 2) Dual 3D expanding fiery shockwave rings
-        if (age < 1.8) {
-          const u = age / 1.8;
-          const ringR = exp.maxRadius * (0.12 + Math.pow(u, 0.55) * 1.65);
-          const ringAlpha = Math.pow(1 - u, 1.5);
-          const cosT = Math.cos(exp.tilt);
-          const sinT = Math.sin(exp.tilt);
-
-          ctx.beginPath();
-          const segs = 48;
-          for (let s = 0; s <= segs; s++) {
-            const ang = (s / segs) * TAU;
-            const lx = Math.cos(ang) * ringR;
-            const lz = Math.sin(ang) * ringR;
-            const ry = lx * sinT;
-            const rx = lx * cosT;
-            const sp = project(
-              exp.center[0] + rx,
-              exp.center[1] + ry,
-              exp.center[2] + lz,
-            );
-            if (s === 0) {
-              ctx.moveTo(sp[0], sp[1]);
-            } else {
-              ctx.lineTo(sp[0], sp[1]);
-            }
-          }
-          ctx.strokeStyle = `rgba(255, 195, 92, ${(ringAlpha * 0.9).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1, (1 - u) * 4.5);
-          ctx.stroke();
-
-          ctx.strokeStyle = `rgba(255, 110, 32, ${(ringAlpha * 0.55).toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.5, (1 - u) * 11);
-          ctx.stroke();
-        }
-
-        // 3) 3D molten ejecta & shattered planetary crust fragments
-        for (let sIdx = 0; sIdx < exp.shards.length; sIdx++) {
-          const sh = exp.shards[sIdx];
-          if (age > sh.maxLife) {
-            continue;
-          }
-          sh.pos[0] += sh.vel[0] * dt;
-          sh.pos[1] += sh.vel[1] * dt;
-          sh.pos[2] += sh.vel[2] * dt;
-          // Gentle solar gravity tug on flying debris
-          const rSun = Math.max(
-            0.25,
-            Math.hypot(sh.pos[0], sh.pos[1], sh.pos[2]),
-          );
-          const grav = (0.045 / (rSun * rSun)) * dt;
-          sh.vel[0] -= (sh.pos[0] / rSun) * grav;
-          sh.vel[1] -= (sh.pos[1] / rSun) * grav;
-          sh.vel[2] -= (sh.pos[2] / rSun) * grav;
-
-          const sp = project(sh.pos[0], sh.pos[1], sh.pos[2]);
-          const lifeFrac = age / sh.maxLife;
-          const alpha = Math.pow(1 - lifeFrac, 1.35);
-          const cool = Math.max(0, sh.heat * (1 - lifeFrac * 1.15));
-
-          // Blend from white-hot magma -> fiery orange -> planet crust color
-          const rCol = Math.min(
-            255,
-            Math.round(sh.color[0] * (1 - cool) + 255 * cool),
-          );
-          const gCol = Math.min(
-            255,
-            Math.round(sh.color[1] * (1 - cool) + (115 + 135 * cool) * cool),
-          );
-          const bCol = Math.min(
-            255,
-            Math.round(sh.color[2] * (1 - cool) + 45 * cool * cool),
-          );
-
-          const rad = Math.max(1, sh.size * (1 - lifeFrac * 0.45));
-          ctx.fillStyle = `rgba(${rCol},${gCol},${bCol},${alpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(sp[0], sp[1], rad, 0, TAU);
-          ctx.fill();
-
-          // Hot trailing ember streak for fast-moving molten chunks
-          if (cool > 0.35 && lifeFrac < 0.7) {
-            const tail = project(
-              sh.pos[0] - sh.vel[0] * 0.045,
-              sh.pos[1] - sh.vel[1] * 0.045,
-              sh.pos[2] - sh.vel[2] * 0.045,
-            );
-            ctx.strokeStyle = `rgba(255, 145, 48, ${(alpha * 0.55).toFixed(3)})`;
-            ctx.lineWidth = Math.max(0.8, rad * 0.7);
+          for (const ax of proj) {
             ctx.beginPath();
-            ctx.moveTo(sp[0], sp[1]);
-            ctx.lineTo(tail[0], tail[1]);
+            ctx.moveTo(gx, gy);
+            ctx.lineTo(ax.sx, ax.sy);
+            ctx.strokeStyle = rgba(ax.color, 0.9);
+            ctx.lineWidth = 1.6;
             ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(ax.sx, ax.sy, 6.5, 0, TAU);
+            ctx.fillStyle = rgba(ax.color, 0.95);
+            ctx.fill();
+            setFont(monoFont(8, 700));
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#fff";
+            ctx.fillText(ax.label, ax.sx, ax.sy + 3);
           }
         }
-
-        ctx.restore();
       }
 
-      // ---- View gizmo (bottom-left) -----------------------------------
-      if (!mobile) {
-        const gx = 56;
-        const gy = height - 64;
-        const L = 26;
-        const axes: Array<{ v: Vec3; label: string; color: RGB }> = [
-          { v: [1, 0, 0], label: "X", color: [235, 87, 87] },
-          { v: [0, 1, 0], label: "Y", color: [76, 190, 110] },
-          { v: [0, 0, 1], label: "Z", color: accent },
-        ];
-        ctx.beginPath();
-        ctx.arc(gx, gy, L + 10, 0, TAU);
-        ctx.fillStyle = rgba(bg, 0.6);
-        ctx.fill();
-        ctx.strokeStyle = rgba(fg, 0.15);
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        const proj = axes
-          .map((ax) => {
-            const [x, y, z] = ax.v;
-            const x1 = x * cosY - z * sinY;
-            const z1 = x * sinY + z * cosY;
-            const y2 = y * cosP + z1 * sinP;
-            const z2 = -y * sinP + z1 * cosP;
-            return { ...ax, sx: gx + x1 * L, sy: gy - y2 * L, z: z2 };
-          })
-          .sort((a, b) => b.z - a.z);
-
-        for (const ax of proj) {
-          ctx.beginPath();
-          ctx.moveTo(gx, gy);
-          ctx.lineTo(ax.sx, ax.sy);
-          ctx.strokeStyle = rgba(ax.color, 0.9);
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(ax.sx, ax.sy, 6.5, 0, TAU);
-          ctx.fillStyle = rgba(ax.color, 0.95);
-          ctx.fill();
-          setFont(monoFont(8, 700));
-          ctx.textAlign = "center";
-          ctx.fillStyle = "#fff";
-          ctx.fillText(ax.label, ax.sx, ax.sy + 3);
-        }
-      }
-
-      // FPS counter
+      // FPS counter + runtime adaptive DPR downscaling for slow devices
       frames++;
-      if (now - fpsClock > 500) {
-        orreryState.fps = Math.round((frames * 1000) / (now - fpsClock));
+      if (now - fpsClock > 750) {
+        const measuredFps = Math.round((frames * 1000) / (now - fpsClock));
+        orreryState.fps = measuredFps;
         frames = 0;
         fpsClock = now;
+
+        const expectedMin =
+          glRenderer?.profile.tier === "low"
+            ? 18
+            : glRenderer?.profile.tier === "medium"
+              ? 24
+              : 32;
+        if (measuredFps < expectedMin && renderScale > 0.62) {
+          lowFpsStreak++;
+          if (lowFpsStreak >= 2) {
+            renderScale = renderScale > 0.8 ? 0.78 : 0.62;
+            lowFpsStreak = 0;
+            resizeWebGL();
+          }
+        } else {
+          lowFpsStreak = 0;
+        }
       }
       last = now;
     };
 
-    const lowPower =
-      window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 768;
-    const minFrameMs = lowPower ? 1000 / 24 - 2 : 0;
+    let lowFpsStreak = 0;
     let lastDraw = 0;
     const loop = (now: number) => {
+      const mobileNow = width < 768;
+      // Behind the mobile sheet, 20fps is visually smooth and cuts GPU/battery load;
+      // in Solar View or desktop, match the detected quality tier's target cadence.
+      const targetFps =
+        mobileNow && !interactiveRef.current
+          ? 20
+          : (glRenderer?.profile.targetFps ?? (mobileNow ? 30 : 0));
+      const minFrameMs = targetFps > 0 ? 1000 / targetFps - 2 : 0;
+
       if (now - lastDraw >= minFrameMs) {
         lastDraw = now;
         draw(now);
@@ -1087,6 +1196,10 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
     window.addEventListener("pointercancel", onPointerUp);
     window.addEventListener("pointermove", onPointer, { passive: true });
     window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
     window.addEventListener(ORRERY_FOCUS_EVENT, onFocus);
     document.addEventListener("visibilitychange", onVisibility);
 
@@ -1112,6 +1225,10 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       window.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchEnd);
       window.removeEventListener(ORRERY_FOCUS_EVENT, onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
