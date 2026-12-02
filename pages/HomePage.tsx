@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Mail, MapPin, ArrowRight, BookOpen, Eye, Orbit } from "lucide-react";
 import { GithubIcon, LinkedinIcon } from "@/components/BrandIcons";
@@ -20,7 +20,6 @@ import { SocialLink } from "../components/SocialLink";
 import { DigitalClock } from "../components/DigitalClock";
 import { XIcon } from "../components/XIcon";
 import { AnimatedRoleTitle } from "../components/AnimatedRoleTitle";
-import { OrreryCanvas } from "../components/blueprint/OrreryCanvas";
 import {
   ViewportBackChrome,
   ViewportFrontChrome,
@@ -33,8 +32,16 @@ import { cdnImage, cdnVideo } from "@/lib/cdn";
 import { afterLoadIdle } from "@/lib/idle";
 import { NowBuilding } from "../components/iso/NowBuilding";
 
+// Dynamically loaded ONLY on tablet, laptop & desktop (>= 768px) so mobile
+// phones never download, parse, or run WebGL / shader code.
+const OrreryCanvas = React.lazy(
+  () => import("../components/blueprint/OrreryCanvas"),
+);
+
 // Below the fold: code + GitHub API call load only when scrolled near.
 const BuildRhythm = React.lazy(() => import("../components/BuildRhythm"));
+
+const SOLAR_MEDIA_QUERY = "(min-width: 768px)";
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -42,16 +49,39 @@ export const HomePage: React.FC = () => {
   const [isVideoReady, setIsVideoReady] = useState(false);
   const [hasFlippedManually, setHasFlippedManually] = useState(false);
   const [isShowingVideo, setIsShowingVideo] = useState(false);
+  const [isSolarSupported, setIsSolarSupported] = useState<boolean>(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    return window.matchMedia(SOLAR_MEDIA_QUERY).matches;
+  });
   const [isCardHidden, setIsCardHidden] = useState(false);
   const [isIntroReveal, setIsIntroReveal] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return false;
     }
-    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return (
+      window.matchMedia(SOLAR_MEDIA_QUERY).matches &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
   });
   const profileVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  // Brief unobstructed solar system reveal on initial page load, then glide the data card in
+  // Dynamically mount/unmount the 3D solar system when crossing tablet/mobile breakpoint
+  useEffect(() => {
+    const mq = window.matchMedia(SOLAR_MEDIA_QUERY);
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsSolarSupported(e.matches);
+      if (!e.matches) {
+        setIsCardHidden(false);
+        setIsIntroReveal(false);
+      }
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Brief unobstructed solar system reveal on initial load (tablet/desktop only)
   useEffect(() => {
     if (!isIntroReveal) {
       return;
@@ -219,67 +249,70 @@ export const HomePage: React.FC = () => {
     });
   };
 
-  const isSheetHidden = isCardHidden || isIntroReveal;
+  const isSheetHidden = isSolarSupported && (isCardHidden || isIntroReveal);
 
   return (
     <div className="relative min-h-screen [overflow-anchor:none]">
-      {/* Realistic 3D WebGL solar system + design-tool viewport chrome */}
-      <OrreryCanvas
-        interactive={isCardHidden}
-        className={cn(
-          "orrery-enter fixed inset-0 z-0",
-          isCardHidden
-            ? "pointer-events-auto touch-none cursor-grab active:cursor-grabbing"
-            : "pointer-events-none",
-        )}
-      />
+      {/* Dynamically loaded 3D WebGL solar system — tablet, laptop & desktop only */}
+      {isSolarSupported && (
+        <Suspense fallback={null}>
+          <OrreryCanvas
+            interactive={isCardHidden}
+            className={cn(
+              "orrery-enter fixed inset-0 z-0",
+              isCardHidden
+                ? "pointer-events-auto touch-none cursor-grab active:cursor-grabbing"
+                : "pointer-events-none",
+            )}
+          />
+        </Suspense>
+      )}
       <ViewportBackChrome />
       <ViewportFrontChrome />
 
-      {/* Toggle button: bottom-left on mobile (clear of header/profile photo & AI button), top-right next to ⌘K on desktop */}
-      <button
-        type="button"
-        onClick={() => {
-          setIsIntroReveal(false);
-          setIsCardHidden((prev) => !prev);
-        }}
-        aria-pressed={isCardHidden}
-        aria-label={
-          isCardHidden
-            ? "Show portfolio card"
-            : "Hide portfolio card to view full 3D solar system"
-        }
-        className={cn(
-          "cad-btn fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+76px)] left-4 z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-2 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground sm:top-5 sm:right-[4.8rem] sm:bottom-auto sm:left-auto sm:py-1.5 sm:backdrop-blur-md",
-          isCardHidden && "border-accent text-accent",
-        )}
-      >
-        {isCardHidden ? (
-          <>
-            <Eye size={13} className="text-accent" />
-            <span>Show Card</span>
-          </>
-        ) : (
-          <>
-            <Orbit size={13} className="text-accent" />
-            <span>Solar View</span>
-          </>
-        )}
-      </button>
+      {/* Standalone Solar View toggle next to ⌘K (tablet, laptop & desktop only) */}
+      {isSolarSupported && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsIntroReveal(false);
+            setIsCardHidden((prev) => !prev);
+          }}
+          aria-pressed={isCardHidden}
+          aria-label={
+            isCardHidden
+              ? "Show portfolio card"
+              : "Hide portfolio card to view full 3D solar system"
+          }
+          className={cn(
+            "cad-btn fixed top-5 right-[4.8rem] z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-1.5 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground backdrop-blur-md",
+            isCardHidden && "border-accent text-accent",
+          )}
+        >
+          {isCardHidden ? (
+            <>
+              <Eye size={13} className="text-accent" />
+              <span>Show Card</span>
+            </>
+          ) : (
+            <>
+              <Orbit size={13} className="text-accent" />
+              <span>Solar View</span>
+            </>
+          )}
+        </button>
+      )}
 
       {/* Subtle interactive hint bar when the data card is hidden */}
-      {isCardHidden && (
+      {isSolarSupported && isCardHidden && (
         <div
           role="status"
-          className="pointer-events-none fixed top-4 left-1/2 z-[890] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 border border-border-light bg-background/85 px-3 py-1.5 font-mono text-[0.58rem] tracking-[0.07em] whitespace-nowrap text-muted-foreground uppercase sm:top-5 sm:text-[0.62rem] sm:backdrop-blur-md"
+          className="pointer-events-none fixed top-5 left-1/2 z-[890] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 border border-border-light bg-background/85 px-3 py-1.5 font-mono text-[0.62rem] tracking-[0.07em] whitespace-nowrap text-muted-foreground uppercase backdrop-blur-md"
         >
           <span className="h-1.5 w-1.5 shrink-0 animate-pulse-glow rounded-full bg-accent" />
-          <span className="hidden md:inline">
+          <span>
             Solar View · Drag planets to collide · Drag space to orbit · Scroll
             to zoom
-          </span>
-          <span className="md:hidden">
-            Drag planets to collide · Pinch to zoom
           </span>
         </div>
       )}
