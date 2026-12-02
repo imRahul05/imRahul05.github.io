@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { ChevronDown, ExternalLink, Github } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
+import { GithubIcon } from "@/components/BrandIcons";
 import { TypewriterText } from "../TypewriterText";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -94,7 +95,7 @@ export const ProjectItem: React.FC<ProjectItemProps> = ({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-[0.7rem] font-medium text-secondary-foreground transition-colors hover:border-muted-foreground hover:bg-border-light hover:text-foreground"
             >
-              <Github size={12} />
+              <GithubIcon size={12} />
               Repo
             </a>
           )}

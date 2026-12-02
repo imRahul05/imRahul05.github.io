@@ -1,15 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Mail,
-  MapPin,
-  Github,
-  ArrowRight,
-  Linkedin,
-  BookOpen,
-  Eye,
-  Orbit,
-} from "lucide-react";
+import { Mail, MapPin, ArrowRight, BookOpen, Eye, Orbit } from "lucide-react";
+import { GithubIcon, LinkedinIcon } from "@/components/BrandIcons";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -551,12 +543,12 @@ export const HomePage: React.FC = () => {
             />
             <SocialLink
               href={`https://${DATA.personal.github}`}
-              icon={Github}
+              icon={GithubIcon}
               label="GitHub"
             />
             <SocialLink
               href={`https://${DATA.personal.linkedin}`}
-              icon={Linkedin}
+              icon={LinkedinIcon}
               label="LinkedIn"
             />
             <SocialLink

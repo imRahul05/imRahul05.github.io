@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, ExternalLink, Github, Layers } from "lucide-react";
+import { ArrowLeft, ExternalLink, Layers } from "lucide-react";
+import { GithubIcon } from "@/components/BrandIcons";
 import { DATA, type ProjectData } from "../data/data";
 import { ProjectCard } from "../components/project/ProjectCard";
 import { ProjectItem } from "../components/project/ProjectItem";
@@ -122,7 +123,7 @@ export const ProjectsPage: React.FC = () => {
               variant="outline"
               className="h-auto gap-1.5 rounded-md border-border bg-transparent px-2.5 py-1 font-normal text-secondary-foreground"
             >
-              <Github size={12} />
+              <GithubIcon size={12} />
               {stats.repoCount} repos
             </Badge>
           </div>
