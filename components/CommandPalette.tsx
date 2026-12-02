@@ -17,12 +17,11 @@ import {
   Mail,
   Check,
   ExternalLink,
-  Github,
-  Linkedin,
   CornerDownLeft,
   Command,
   type LucideIcon,
 } from "lucide-react";
+import { GithubIcon, LinkedinIcon } from "@/components/BrandIcons";
 import {
   Dialog,
   DialogContent,
@@ -45,7 +44,7 @@ interface CommandItem {
   label: string;
   subtitle?: string;
   group: CommandGroup;
-  icon: LucideIcon;
+  icon: LucideIcon | React.ComponentType<{ size?: number; className?: string }>;
   keywords: string;
   shortcut?: string;
   action: () => void;
@@ -234,7 +233,7 @@ export const CommandPalette: React.FC = () => {
         label: "GitHub Profile",
         subtitle: DATA.personal.github,
         group: "Quick Actions",
-        icon: Github,
+        icon: GithubIcon,
         keywords: "github code repos open source",
         action: () => openExternal(`https://${DATA.personal.github}`),
       },
@@ -243,7 +242,7 @@ export const CommandPalette: React.FC = () => {
         label: "LinkedIn Profile",
         subtitle: DATA.personal.linkedin,
         group: "Quick Actions",
-        icon: Linkedin,
+        icon: LinkedinIcon,
         keywords: "linkedin social profile",
         action: () => openExternal(`https://${DATA.personal.linkedin}`),
       },
@@ -257,7 +256,7 @@ export const CommandPalette: React.FC = () => {
         label: project.name,
         subtitle: project.tech.slice(0, 4).join(" · "),
         group: "Projects" as const,
-        icon: project.link ? ExternalLink : Github,
+        icon: project.link ? ExternalLink : GithubIcon,
         keywords: `${project.name} ${project.tech.join(" ")} ${project.tag ?? ""}`,
         action: () =>
           openExternal(

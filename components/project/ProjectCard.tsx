@@ -4,11 +4,11 @@ import {
   Play,
   X,
   ExternalLink,
-  Github,
   Terminal,
   BookOpen,
   AppWindow,
 } from "lucide-react";
+import { GithubIcon } from "@/components/BrandIcons";
 import {
   Dialog,
   DialogClose,
@@ -393,7 +393,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <Github size={12} />
+                <GithubIcon size={12} />
                 Source
               </a>
             )}
