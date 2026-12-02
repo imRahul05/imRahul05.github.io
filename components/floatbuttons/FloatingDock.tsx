@@ -1,7 +1,6 @@
 "use client";
 
-import type React from "react";
-import {
+import React, {
   useState,
   useEffect,
   useLayoutEffect,
@@ -17,8 +16,6 @@ import {
   FileText,
   Sun,
   Moon,
-  Orbit,
-  Eye,
   type LucideIcon,
 } from "lucide-react";
 import { DATA } from "../../data/data";
@@ -26,11 +23,6 @@ import { playMouseClickSound } from "../utils/mouseClickSound";
 import { cn } from "@/lib/utils";
 import { LiquidGlassFilter, useLiquidGlass } from "./LiquidGlass";
 import { prefetchRoute } from "../routes/Routes";
-import {
-  ORRERY_SOLAR_VIEW_EVENT,
-  orreryState,
-  toggleSolarView,
-} from "../blueprint/orreryState";
 
 // Safe interface for view transitions
 interface TransitionDocument extends Omit<Document, "startViewTransition"> {
@@ -46,7 +38,6 @@ interface NavItem {
   path: string;
   isExternal?: boolean;
   isThemeToggle?: boolean;
-  isSolarToggle?: boolean;
 }
 
 const THEMES = [
@@ -92,20 +83,6 @@ export const FloatingDock: React.FC = () => {
     const index = THEMES.findIndex((t) => t.name === saved);
     return index >= 0 ? index : 0;
   });
-
-  // Solar View state (synced with HomePage via orreryState)
-  const [isSolarView, setIsSolarView] = useState<boolean>(
-    () => orreryState.solarView,
-  );
-
-  useEffect(() => {
-    const onSolarView = (e: Event) => {
-      setIsSolarView((e as CustomEvent<boolean>).detail);
-    };
-    window.addEventListener(ORRERY_SOLAR_VIEW_EVENT, onSolarView);
-    return () =>
-      window.removeEventListener(ORRERY_SOLAR_VIEW_EVENT, onSolarView);
-  }, []);
 
   // Sync theme changes to document attributes. Layout effect so the class is
   // on <html> in the same commit the view transition snapshots.
@@ -239,8 +216,7 @@ export const FloatingDock: React.FC = () => {
     );
   }, [currentThemeIndex]);
 
-  // Build the list of navigation items (include Solar View in mobile dock on HomePage)
-  const showMobileSolarToggle = isMobile && location.pathname === "/";
+  // Build the list of navigation items
   const navItems: NavItem[] = [
     { label: "Home", icon: Home, path: "/" },
     { label: "Projects", icon: LayoutGrid, path: "/projects" },
@@ -251,16 +227,6 @@ export const FloatingDock: React.FC = () => {
       path: DATA.personal.resume,
       isExternal: true,
     },
-    ...(showMobileSolarToggle
-      ? [
-          {
-            label: isSolarView ? "Show Card" : "Solar View",
-            icon: isSolarView ? Eye : Orbit,
-            path: "",
-            isSolarToggle: true,
-          },
-        ]
-      : []),
     {
       label: "Theme",
       icon: THEMES[currentThemeIndex].icon,
@@ -268,7 +234,6 @@ export const FloatingDock: React.FC = () => {
       isThemeToggle: true,
     },
   ];
-  buttonRefs.current.length = navItems.length;
 
   // Calculate the active index for the indicator position (Home: 0, Projects: 1, Blogs: 2)
   const activeIndex = (() => {
@@ -287,11 +252,7 @@ export const FloatingDock: React.FC = () => {
   ) => {
     resetDimTimer();
 
-    if (item.isSolarToggle) {
-      playMouseClickSound();
-      setPendingIndex(null);
-      toggleSolarView();
-    } else if (item.isThemeToggle) {
+    if (item.isThemeToggle) {
       setPendingIndex(null);
       void toggleTheme();
     } else if (item.isExternal) {
@@ -603,8 +564,7 @@ export const FloatingDock: React.FC = () => {
         {/* Foreground navigation items */}
         <div
           className={cn(
-            "relative z-[2] grid w-full items-center transition-opacity duration-500 sm:flex sm:w-auto sm:gap-1.5",
-            navItems.length === 6 ? "grid-cols-6" : "grid-cols-5",
+            "relative z-[2] grid w-full grid-cols-5 items-center transition-opacity duration-500 sm:flex sm:w-auto sm:gap-1.5",
             (isDimmed || isShrunk) &&
               !isLensGliding &&
               "opacity-60 [@media(hover:hover)]:group-hover/dock:opacity-100",
@@ -613,13 +573,11 @@ export const FloatingDock: React.FC = () => {
           {navItems.map((item, index) => {
             const Icon = item.icon;
             const isCurrentlyActive = displayIndex === index;
-            const isSolarActive = Boolean(item.isSolarToggle && isSolarView);
-            const isRoute =
-              !item.isExternal && !item.isThemeToggle && !item.isSolarToggle;
+            const isRoute = !item.isExternal && !item.isThemeToggle;
 
             return (
               <button
-                key={item.isSolarToggle ? "SolarView" : item.label}
+                key={item.label}
                 ref={(el) => {
                   buttonRefs.current[index] = el;
                 }}
@@ -636,11 +594,9 @@ export const FloatingDock: React.FC = () => {
                 }}
                 className={cn(
                   "group relative flex h-12 w-full cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-foreground/60 transition-[color] duration-200 ease-out outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-11 sm:w-11 [&_svg]:transition-[stroke-width,transform] [&_svg]:duration-300",
-                  (isCurrentlyActive || isSolarActive) &&
-                    "text-accent dark:text-foreground",
+                  isCurrentlyActive && "text-accent dark:text-foreground",
                 )}
                 aria-label={item.label}
-                aria-pressed={item.isSolarToggle ? isSolarView : undefined}
                 aria-current={
                   isRoute && activeIndex === index ? "page" : undefined
                 }
@@ -659,13 +615,11 @@ export const FloatingDock: React.FC = () => {
                 </span>
                 <Icon
                   size={20}
-                  strokeWidth={isCurrentlyActive || isSolarActive ? 2.3 : 1.8}
-                  className={cn(
-                    (isCurrentlyActive || isSolarActive) && "scale-[1.08]",
-                  )}
+                  strokeWidth={isCurrentlyActive ? 2.3 : 1.8}
+                  className={cn(isCurrentlyActive && "scale-[1.08]")}
                 />
-                {/* Running indicator for the current route or active Solar View */}
-                {((isRoute && activeIndex === index) || isSolarActive) && (
+                {/* Running indicator for the current route */}
+                {isRoute && activeIndex === index && (
                   <span
                     aria-hidden="true"
                     className="absolute bottom-[3px] left-1/2 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-accent shadow-[0_0_6px_var(--accent)]"
