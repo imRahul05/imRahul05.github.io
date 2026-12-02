@@ -1,4 +1,5 @@
-import React, { type ComponentType } from "react";
+import type React from "react";
+import { type ComponentType } from "react";
 import { type LucideIcon } from "lucide-react";
 
 interface IconWrapperProps {

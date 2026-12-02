@@ -1,4 +1,5 @@
-import React, { useCallback } from "react";
+import type React from "react";
+import { useCallback } from "react";
 import { ArrowLeft } from "lucide-react";
 import { DATA } from "../../data/data";
 import { ProjectItem } from "./ProjectItem";

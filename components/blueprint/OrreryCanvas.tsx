@@ -1,5 +1,6 @@
 import { onThemeChange } from "@/lib/theme";
-import React, { useEffect, useRef } from "react";
+import type React from "react";
+import { useEffect, useRef } from "react";
 import { DATA } from "../../data/data";
 import { ORRERY_FOCUS_EVENT, orreryState } from "./orreryState";
 import {
