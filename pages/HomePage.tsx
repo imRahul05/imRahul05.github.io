@@ -27,7 +27,11 @@ import {
 } from "../components/blueprint/ViewportChrome";
 import { ScrambleText } from "../components/blueprint/ScrambleText";
 import { DimensionLine } from "../components/blueprint/DimensionLine";
-import { focusOrreryBody } from "../components/blueprint/orreryState";
+import {
+  focusOrreryBody,
+  ORRERY_SOLAR_VIEW_EVENT,
+  setSolarView,
+} from "../components/blueprint/orreryState";
 import { useReveal } from "../components/blueprint/useReveal";
 import { cdnImage, cdnVideo } from "@/lib/cdn";
 import { afterLoadIdle } from "@/lib/idle";
@@ -62,6 +66,20 @@ export const HomePage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isIntroReveal]);
 
+  // Sync Solar View state with mobile FloatingDock navbar toggle
+  useEffect(() => {
+    const onSolarView = (e: Event) => {
+      const next = (e as CustomEvent<boolean>).detail;
+      setIsIntroReveal(false);
+      setIsCardHidden(next);
+    };
+    window.addEventListener(ORRERY_SOLAR_VIEW_EVENT, onSolarView);
+    return () => {
+      window.removeEventListener(ORRERY_SOLAR_VIEW_EVENT, onSolarView);
+      setSolarView(false);
+    };
+  }, []);
+
   // Allow Escape key to restore the portfolio card when in Solar View
   useEffect(() => {
     if (!isCardHidden) {
@@ -69,7 +87,7 @@ export const HomePage: React.FC = () => {
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setIsCardHidden(false);
+        setSolarView(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -236,12 +254,12 @@ export const HomePage: React.FC = () => {
       <ViewportBackChrome />
       <ViewportFrontChrome />
 
-      {/* Toggle button: bottom-left on mobile (clear of header/profile photo & AI button), top-right next to ⌘K on desktop */}
+      {/* Desktop-only standalone Solar View toggle next to ⌘K (on mobile it lives inside FloatingDock) */}
       <button
         type="button"
         onClick={() => {
           setIsIntroReveal(false);
-          setIsCardHidden((prev) => !prev);
+          setSolarView(!isCardHidden);
         }}
         aria-pressed={isCardHidden}
         aria-label={
@@ -250,7 +268,7 @@ export const HomePage: React.FC = () => {
             : "Hide portfolio card to view full 3D solar system"
         }
         className={cn(
-          "cad-btn fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+76px)] left-4 z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-2 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground sm:top-5 sm:right-[4.8rem] sm:bottom-auto sm:left-auto sm:py-1.5 sm:backdrop-blur-md",
+          "cad-btn fixed top-5 right-[4.8rem] z-[900] hidden cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-1.5 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground backdrop-blur-md sm:inline-flex",
           isCardHidden && "border-accent text-accent",
         )}
       >
