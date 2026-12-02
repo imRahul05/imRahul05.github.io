@@ -229,14 +229,14 @@ export const HomePage: React.FC = () => {
         className={cn(
           "orrery-enter fixed inset-0 z-0",
           isCardHidden
-            ? "pointer-events-auto cursor-grab active:cursor-grabbing"
+            ? "pointer-events-auto touch-none cursor-grab active:cursor-grabbing"
             : "pointer-events-none",
         )}
       />
       <ViewportBackChrome />
       <ViewportFrontChrome />
 
-      {/* Toggle button to hide/show the portfolio card and explore the full 3D solar system */}
+      {/* Toggle button: bottom-left on mobile (clear of header/profile photo & AI button), top-right next to ⌘K on desktop */}
       <button
         type="button"
         onClick={() => {
@@ -250,7 +250,7 @@ export const HomePage: React.FC = () => {
             : "Hide portfolio card to view full 3D solar system"
         }
         className={cn(
-          "cad-btn fixed top-5 right-5 z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/90 px-3 py-1.5 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground backdrop-blur-xl sm:right-[4.8rem]",
+          "cad-btn fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+76px)] left-4 z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-2 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground sm:top-5 sm:right-[4.8rem] sm:bottom-auto sm:left-auto sm:py-1.5 sm:backdrop-blur-md",
           isCardHidden && "border-accent text-accent",
         )}
       >
@@ -271,19 +271,22 @@ export const HomePage: React.FC = () => {
       {isCardHidden && (
         <div
           role="status"
-          className="pointer-events-none fixed top-5 left-1/2 z-[890] hidden -translate-x-1/2 items-center gap-2 border border-border-light bg-background/75 px-3 py-1.5 font-mono text-[0.62rem] tracking-[0.08em] text-muted-foreground uppercase backdrop-blur-md md:inline-flex"
+          className="pointer-events-none fixed top-4 left-1/2 z-[890] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 border border-border-light bg-background/85 px-3 py-1.5 font-mono text-[0.58rem] tracking-[0.07em] whitespace-nowrap text-muted-foreground uppercase sm:top-5 sm:text-[0.62rem] sm:backdrop-blur-md"
         >
-          <span className="h-1.5 w-1.5 animate-pulse-glow rounded-full bg-accent" />
-          <span>
+          <span className="h-1.5 w-1.5 shrink-0 animate-pulse-glow rounded-full bg-accent" />
+          <span className="hidden md:inline">
             Solar View · Drag planets to collide · Drag space to orbit · Scroll
             to zoom
+          </span>
+          <span className="md:hidden">
+            Drag planets to collide · Pinch to zoom
           </span>
         </div>
       )}
 
       <div
         className={cn(
-          "blueprint-sheet relative z-[1] mx-auto min-h-screen max-w-[44rem] px-6 py-16 transition-[opacity,transform] duration-700 ease-out sm:my-10 sm:px-10 lg:max-w-[48rem] lg:px-14",
+          "blueprint-sheet relative z-[1] mx-auto min-h-screen max-w-[44rem] px-6 py-16 transition-[opacity,transform] duration-500 ease-out sm:my-10 sm:px-10 lg:max-w-[48rem] lg:px-14",
           isSheetHidden
             ? "pointer-events-none translate-y-3 scale-[0.985] opacity-0"
             : "translate-y-0 scale-100 opacity-100",
