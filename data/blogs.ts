@@ -11,6 +11,17 @@ export interface Blog {
 
 export const BLOGS: Blog[] = [
   {
+    slug: "vela-macos-notch-app-1-69-mb",
+    title:
+      "How I Built a Full macOS Notch App With AI Agents—and Kept It at 1.69 MB",
+    excerpt:
+      "How I built Vela—a native Swift 6 macOS notch companion for AI coding agents with live approvals, voice dictation, meeting transcription, OCR clipboard, and a storage heatmap—and got the DMG from 4.8 MB down to 1.69 MB without cutting a single feature.",
+    date: "2026-12-02",
+    readTime: "6 min read",
+    tags: ["macOS", "Swift", "Vela", "Performance"],
+    image: "/projects/vela.webp",
+  },
+  {
     slug: "shortlist-local-first-job-match",
     title: "Shortlist: A Job Matcher That Never Leaves Your Browser",
     excerpt:

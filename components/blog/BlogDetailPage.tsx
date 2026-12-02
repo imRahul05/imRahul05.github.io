@@ -85,6 +85,125 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
     let codeBlockLanguage = "";
     let unorderedListItems: React.ReactNode[] = [];
     let orderedListItems: React.ReactNode[] = [];
+    let tableLines: string[] = [];
+
+    const parseTableRow = (row: string): string[] =>
+      row
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => cell.trim());
+
+    const isTableSeparator = (row: string): boolean =>
+      /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(row.trim());
+
+    const flushTable = () => {
+      if (tableLines.length === 0) return;
+      const rows = tableLines;
+      tableLines = [];
+
+      if (rows.length >= 2 && isTableSeparator(rows[1])) {
+        const headers = parseTableRow(rows[0]);
+        const alignments = parseTableRow(rows[1]).map((cell) => {
+          if (cell.startsWith(":") && cell.endsWith(":")) return "text-center";
+          if (cell.endsWith(":")) return "text-right";
+          return "text-left";
+        });
+        const bodyRows = rows.slice(2).map(parseTableRow);
+
+        elements.push(
+          <div
+            key={`table-${elements.length}`}
+            className={cn(
+              "my-6 overflow-x-auto rounded-lg border",
+              readingTheme === "default" && "border-border",
+              readingTheme === "sepia" && "border-[#5b4636]/20",
+              readingTheme === "high-contrast" && "border-white",
+            )}
+          >
+            <table className="w-full border-collapse text-[0.875em] leading-relaxed">
+              <thead>
+                <tr
+                  className={cn(
+                    "border-b",
+                    readingTheme === "default" &&
+                      "border-border bg-border-light/60 text-foreground",
+                    readingTheme === "sepia" &&
+                      "border-[#5b4636]/20 bg-[#5b4636]/10 text-[#5b4636]",
+                    readingTheme === "high-contrast" &&
+                      "border-white bg-[#111111] text-white",
+                  )}
+                >
+                  {headers.map((header, colIdx) => (
+                    <th
+                      key={`th-${colIdx}`}
+                      className={cn(
+                        "px-4 py-2.5 font-semibold",
+                        alignments[colIdx] ?? "text-left",
+                      )}
+                    >
+                      {renderInlineContent(
+                        header,
+                        `th-${elements.length}-${colIdx}`,
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {bodyRows.map((cells, rowIdx) => (
+                  <tr
+                    key={`tr-${rowIdx}`}
+                    className={cn(
+                      "border-b last:border-b-0",
+                      readingTheme === "default" &&
+                        "border-border/70 text-secondary-foreground",
+                      readingTheme === "sepia" &&
+                        "border-[#5b4636]/15 text-[#5b4636]",
+                      readingTheme === "high-contrast" &&
+                        "border-white/40 text-white",
+                    )}
+                  >
+                    {cells.map((cell, colIdx) => (
+                      <td
+                        key={`td-${rowIdx}-${colIdx}`}
+                        className={cn(
+                          "px-4 py-2.5 align-top",
+                          alignments[colIdx] ?? "text-left",
+                        )}
+                      >
+                        {renderInlineContent(
+                          cell,
+                          `td-${elements.length}-${rowIdx}-${colIdx}`,
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>,
+        );
+        return;
+      }
+
+      rows.forEach((row, rowIdx) => {
+        elements.push(
+          <p
+            key={`table-fallback-${elements.length}-${rowIdx}`}
+            className={cn(
+              "mb-5 text-[1em] leading-[1.8]",
+              readingTheme === "default" && "text-secondary-foreground",
+              readingTheme === "sepia" && "text-[#5b4636]",
+              readingTheme === "high-contrast" && "text-white",
+            )}
+          >
+            {renderInlineContent(row, `tf-${elements.length}-${rowIdx}`)}
+          </p>,
+        );
+      });
+    };
 
     const flushLists = () => {
       if (unorderedListItems.length > 0) {
@@ -115,6 +234,8 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
     lines.forEach((line, index) => {
       // Code block start/end
       if (line.startsWith("```")) {
+        flushLists();
+        flushTable();
         if (!inCodeBlock) {
           inCodeBlock = true;
           codeBlockLanguage = line.slice(3).trim();
@@ -173,6 +294,75 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
       // Skip empty lines
       if (line.trim() === "") {
         flushLists();
+        flushTable();
+        return;
+      }
+
+      // Markdown table row
+      if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
+        flushLists();
+        tableLines.push(line);
+        return;
+      }
+
+      flushTable();
+
+      // Horizontal rule
+      if (/^(\*{3,}|-{3,}|_{3,})$/.test(line.trim())) {
+        flushLists();
+        elements.push(
+          <hr
+            key={`hr-${index}`}
+            className={cn(
+              "my-8 border-0 border-t",
+              readingTheme === "default" && "border-border",
+              readingTheme === "sepia" && "border-[#5b4636]/20",
+              readingTheme === "high-contrast" && "border-white/50",
+            )}
+          />,
+        );
+        return;
+      }
+
+      // Standalone image: ![alt](src)
+      const imageMatch = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      if (imageMatch) {
+        flushLists();
+        const [, alt, src] = imageMatch;
+        elements.push(
+          <figure
+            key={`img-${index}`}
+            className={cn(
+              "my-6 overflow-hidden rounded-xl border",
+              readingTheme === "default" && "border-border bg-border-light/30",
+              readingTheme === "sepia" && "border-[#5b4636]/20 bg-[#5b4636]/5",
+              readingTheme === "high-contrast" && "border-white bg-[#111111]",
+            )}
+          >
+            <img
+              src={cdnImage(src, 720)}
+              alt={alt}
+              loading="lazy"
+              decoding="async"
+              className="h-auto w-full object-contain dark:brightness-95"
+            />
+            {alt && (
+              <figcaption
+                className={cn(
+                  "border-t px-4 py-2.5 text-center text-xs",
+                  readingTheme === "default" &&
+                    "border-border text-muted-foreground",
+                  readingTheme === "sepia" &&
+                    "border-[#5b4636]/15 text-[#5b4636]/75",
+                  readingTheme === "high-contrast" &&
+                    "border-white/30 text-white/80",
+                )}
+              >
+                {alt}
+              </figcaption>
+            )}
+          </figure>,
+        );
         return;
       }
 
@@ -246,7 +436,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
               readingTheme === "high-contrast" && "text-white",
             )}
           >
-            {renderInlineContent(line.slice(2))}
+            {renderInlineContent(line.slice(2), `ul-${index}`)}
           </li>,
         );
         return;
@@ -266,7 +456,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
               readingTheme === "high-contrast" && "text-white",
             )}
           >
-            {renderInlineContent(orderedMatch[1])}
+            {renderInlineContent(orderedMatch[1], `ol-${index}`)}
           </li>,
         );
         return;
@@ -288,7 +478,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
                 "border-white bg-[#111111] text-white",
             )}
           >
-            {renderInlineContent(line.slice(2))}
+            {renderInlineContent(line.slice(2), `bq-${index}`)}
           </blockquote>,
         );
         return;
@@ -306,19 +496,24 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
             readingTheme === "high-contrast" && "text-white",
           )}
         >
-          {renderInlineContent(line)}
+          {renderInlineContent(line, `p-${index}`)}
         </p>,
       );
     });
 
     flushLists();
+    flushTable();
     return elements;
   };
 
-  // Render inline markdown: code, links, and bold text
-  const renderInlineContent = (text: string): React.ReactNode[] => {
+  // Render inline markdown: code, links, bold, and italic text (supports nesting)
+  const renderInlineContent = (
+    text: string,
+    keyPrefix = "inline",
+  ): React.ReactNode[] => {
     const nodes: React.ReactNode[] = [];
-    const tokenRegex = /(`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*)/g;
+    const tokenRegex =
+      /(`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -331,7 +526,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
       if (token.startsWith("`") && token.endsWith("`")) {
         nodes.push(
           <code
-            key={`${match.index}-code`}
+            key={`${keyPrefix}-${match.index}-code`}
             className={cn(
               "rounded px-1.5 py-0.5 font-mono text-[0.85em]",
               readingTheme === "default" && "bg-border-light text-foreground",
@@ -350,7 +545,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
           const [, label, href] = linkMatch;
           nodes.push(
             <a
-              key={`${match.index}-link`}
+              key={`${keyPrefix}-${match.index}-link`}
               href={href}
               target="_blank"
               rel="noopener noreferrer"
@@ -363,7 +558,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
                   "text-white hover:opacity-80",
               )}
             >
-              {label}
+              {renderInlineContent(label, `${keyPrefix}-${match.index}-l`)}
             </a>,
           );
         } else {
@@ -371,7 +566,21 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
         }
       } else if (token.startsWith("**") && token.endsWith("**")) {
         nodes.push(
-          <strong key={`${match.index}-bold`}>{token.slice(2, -2)}</strong>,
+          <strong key={`${keyPrefix}-${match.index}-bold`}>
+            {renderInlineContent(
+              token.slice(2, -2),
+              `${keyPrefix}-${match.index}-b`,
+            )}
+          </strong>,
+        );
+      } else if (token.startsWith("*") && token.endsWith("*")) {
+        nodes.push(
+          <em key={`${keyPrefix}-${match.index}-italic`}>
+            {renderInlineContent(
+              token.slice(1, -1),
+              `${keyPrefix}-${match.index}-i`,
+            )}
+          </em>,
         );
       } else {
         nodes.push(token);
