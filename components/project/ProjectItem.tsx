@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { GithubIcon } from "@/components/BrandIcons";
 import { TypewriterText } from "../TypewriterText";

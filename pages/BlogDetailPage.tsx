@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { BlogDetailPage as BlogDetailContent } from "../components/blog/BlogDetailPage";
 

@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useEffect } from "react";
+import type React from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { afterLoadIdle } from "@/lib/idle";
 

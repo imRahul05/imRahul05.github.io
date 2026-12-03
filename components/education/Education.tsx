@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { DATA } from "../../data/data";
 import { SectionTitle } from "../SectionTitle";
 import { TypewriterText } from "../TypewriterText";

@@ -1,4 +1,5 @@
-import React, { Suspense, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**

@@ -1,5 +1,6 @@
 import { cdnImage } from "@/lib/cdn";
-import React, { useState } from "react";
+import type React from "react";
+import { useState } from "react";
 import { Calendar, Clock, ArrowRight } from "lucide-react";
 import { type Blog } from "../../data/blogs";
 import { Badge } from "@/components/ui/badge";

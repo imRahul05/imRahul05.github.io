@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import type React from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ExternalLink, Layers } from "lucide-react";
 import { GithubIcon } from "@/components/BrandIcons";

@@ -1,4 +1,5 @@
-import React, { Suspense, lazy } from "react";
+import type React from "react";
+import { Suspense, lazy } from "react";
 import { SHORTLIST_LAUNCH_VIDEO } from "@/data/media";
 import { BlogVideo } from "./BlogVideo";
 
