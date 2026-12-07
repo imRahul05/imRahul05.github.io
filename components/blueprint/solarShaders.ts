@@ -21,6 +21,8 @@ export interface SolarShaderSources {
   nebulaFrag: string;
   asteroidVert: string;
   asteroidFrag: string;
+  blackHoleVert: string;
+  blackHoleFrag: string;
 }
 
 const SIMPLEX_NOISE_3D = /* glsl */ `
@@ -181,12 +183,13 @@ void main() {
 }
 `;
 
-  // Optimized Sun photosphere: 3 snoise calls on low/medium, 6 on high (was 22!)
+  // Optimized Sun photosphere with stellar decay (red giant -> core collapse)
   const sunFrag = /* glsl */ `
 precision ${fragPrec} float;
 ${SIMPLEX_NOISE_3D}
 uniform float uTime;
 uniform float uDark;
+uniform float uDecay; // 0 = healthy Sun, 0..0.75 = dying Red Giant, 0.75..1 = core implosion flash
 varying vec3 vLocalPos;
 varying vec3 vCamNormal;
 varying vec3 vCamPos;
@@ -197,7 +200,7 @@ void main() {
   float mu = clamp(dot(N, V), 0.0, 1.0);
 
   vec3 p = normalize(vLocalPos);
-  float t = uTime * 0.18;
+  float t = uTime * (0.18 + uDecay * 0.45);
 
   ${
     isHigh
@@ -217,11 +220,11 @@ void main() {
 
   float plasma = clamp(0.55 + superGranules * 0.44 + fineGranules * 0.2, 0.0, 1.25);
 
-  float spotMask = smoothstep(0.56, 0.76, spotField);
+  float spotMask = smoothstep(0.56 - uDecay * 0.25, 0.76 - uDecay * 0.15, spotField);
   float faculae = smoothstep(0.42, 0.58, spotField) * (1.0 - spotMask);
-  plasma = plasma * (1.0 - spotMask * 0.58) + faculae * 0.24;
+  plasma = plasma * (1.0 - spotMask * (0.58 + uDecay * 0.32)) + faculae * 0.24;
 
-  float limb = pow(mu, 0.48);
+  float limb = pow(mu, 0.48 + uDecay * 0.22);
   float temp = clamp(plasma * (0.42 + 0.68 * limb), 0.0, 1.35);
 
   vec3 deepRed     = vec3(0.72, 0.11, 0.01);
@@ -233,8 +236,18 @@ void main() {
   col = mix(col, goldenAmber, smoothstep(0.38, 0.76, temp));
   col = mix(col, whiteHot, smoothstep(0.74, 1.15, temp));
 
+  // Red giant cooling & violent crimson fracture darkening as uDecay rises
+  float redGiant = smoothstep(0.0, 0.72, uDecay) * (1.0 - smoothstep(0.75, 0.98, uDecay));
+  vec3 dyingCrimson = mix(vec3(0.24, 0.02, 0.01), vec3(0.95, 0.18, 0.02), smoothstep(0.1, 0.85, temp));
+  col = mix(col, dyingCrimson, redGiant * 0.85);
+
+  // Violent blue-white core implosion flash right before black hole birth
+  float implosion = smoothstep(0.74, 1.0, uDecay);
+  col = mix(col, vec3(0.92, 0.96, 1.0) * 1.45, implosion);
+
   float rim = pow(1.0 - mu, 3.2);
-  col += vec3(1.0, 0.48, 0.10) * rim * (0.7 + 0.25 * fineGranules);
+  vec3 rimCol = mix(vec3(1.0, 0.48, 0.10), vec3(1.0, 0.14, 0.04), redGiant);
+  col += rimCol * rim * (0.7 + 0.25 * fineGranules);
   col = mix(col * 0.96, col, uDark);
 
   gl_FragColor = vec4(col, 1.0);
@@ -665,6 +678,7 @@ attribute vec3 aColor;
 ${CAMERA_PROJECTION_GLSL}
 uniform float uTime;
 uniform vec4 uBeltPlane;
+uniform float uPull; // 0 = normal belt, 0..1 = spiraling into Gargantua
 
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
@@ -679,16 +693,20 @@ void main() {
   float cy = cos(ay);
   float sy = sin(ay);
 
-  vec3 p1 = vec3(aLocalPos.x * cy - aLocalPos.z * sy, aLocalPos.y, aLocalPos.x * sy + aLocalPos.z * cy);
+  float rockScale = clamp(1.0 - uPull * 0.88, 0.0, 1.0);
+  vec3 lp = aLocalPos * rockScale;
+  vec3 p1 = vec3(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
   vec3 p2 = vec3(p1.x, p1.y * cx - p1.z * sx, p1.y * sx + p1.z * cx);
 
   vec3 n1 = vec3(aNormal.x * cy - aNormal.z * sy, aNormal.y, aNormal.x * sy + aNormal.z * cy);
   vec3 n2 = vec3(n1.x, n1.y * cx - n1.z * sx, n1.y * sx + n1.z * cx);
 
-  float angle = aOrbitParams.y + uTime * aOrbitParams.w;
-  float r = aOrbitParams.x;
+  // Angular momentum conservation: asteroids whip faster as they spiral inward
+  float spiralSpin = uPull * uPull * 9.5;
+  float angle = aOrbitParams.y + uTime * aOrbitParams.w + spiralSpin;
+  float r = max(0.06, aOrbitParams.x * (1.0 - uPull * 0.94));
   float lx = cos(angle) * r;
-  float ly = aOrbitParams.z;
+  float ly = aOrbitParams.z * (1.0 - uPull * 0.85);
   float lz = sin(angle) * r;
 
   float cosI = uBeltPlane.x;
@@ -761,6 +779,217 @@ void main() {
 }
 `;
 
+  // =========================================================================
+  // 8. GARGANTUA — CINEMATIC HIGH-DETAIL SCHWARZSCHILD GEODESIC RAY-MARCHER
+  //    Matched to the reference depiction:
+  //    - Sweeping diagonal tilt (~17 deg) & close-up perspective so the upper
+  //      lensed arch towers high & wide while the lower arch tucks tightly beneath
+  //    - Hundreds of hair-thin silky luminous peach-gold / rose-amber streamlines
+  //    - Luminous pale blue-white electromagnetic plasma flares erupting along
+  //      the front equatorial disk crossing
+  //    - Razor-thin pure white photon ring & warm atmospheric cosmic scatter
+  // =========================================================================
+  const blackHoleVert = /* glsl */ `
+precision highp float;
+attribute vec2 aQuad;
+${CAMERA_PROJECTION_GLSL}
+uniform float uSize;
+varying vec2 vUv;
+
+void main() {
+  // Wide cinematic billboard so sweeping diagonal disk wings fill the viewport
+  vUv = vec2(aQuad.x * 2.2, aQuad.y * 1.35);
+  vec3 centerCam = worldToCamera(vec3(0.0, 0.0, 0.0));
+  vec3 cp = centerCam + vec3(aQuad.x * uSize * 2.2, aQuad.y * uSize * 1.35, -0.01);
+  gl_Position = cameraToClip(cp);
+}
+`;
+
+  const bhSteps = isHigh ? 80 : isLow ? 48 : 64;
+  const blackHoleFrag = /* glsl */ `
+precision highp float;
+uniform float uTime;
+uniform float uIntensity; // 0..1 emergence scale
+uniform float uTiltAngle; // subtle elevation coupling
+varying vec2 vUv;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm4Disk(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    v += a * vnoise(p);
+    p = rot * p * 2.12 + vec2(13.7, 7.9);
+    a *= 0.5;
+  }
+  return v;
+}
+
+// Hair-thin silky luminous gas streamlines sheared along Keplerian orbits
+vec2 sampleSilkyDisk(float r, float phi, float t) {
+  float omega = 2.6 / pow(max(r, 1.4), 1.32);
+  float swirl = phi + t * omega + 3.2 / max(r, 1.4);
+  vec2 sp = vec2(cos(swirl), sin(swirl));
+
+  // Fine high-frequency radial streamlines stretched smoothly along angular flow
+  float warp = fbm4Disk(sp * (1.2 + r * 0.14) + vec2(r * 0.85, -t * 0.06));
+  float fineStreaks = vnoise(vec2(r * 8.5 + warp * 2.6, sp.x * 2.2 + sp.y * 2.2 - t * 0.2));
+  float ultraFine   = vnoise(vec2(r * 18.0 - warp * 2.0, sp.x * 3.8 - sp.y * 3.8 + t * 0.3));
+  float broadCloud  = fbm4Disk(sp * (1.6 + r * 0.22) + vec2(r * 0.45, -t * 0.04));
+
+  float threads = pow(clamp(fineStreaks * 0.62 + ultraFine * 0.48, 0.0, 1.0), 1.25);
+  float density = clamp(0.32 + 0.44 * broadCloud + 0.65 * threads, 0.0, 1.5);
+  float heatMod = clamp(0.54 + 0.50 * threads + 0.24 * broadCloud, 0.18, 1.48);
+  return vec2(density, heatMod);
+}
+
+void main() {
+  vec2 ell = vec2(vUv.x / 2.2, vUv.y / 1.35);
+  float ellR = length(ell);
+  if (ellR > 1.0 || uIntensity <= 0.005) discard;
+
+  // Iconic diagonal cinematic roll: bottom-left to upper-right (~18 deg) matching reference!
+  float roll = -0.31;
+  float cr = cos(roll);
+  float sr = sin(roll);
+  vec2 uv = vec2(vUv.x * cr - vUv.y * sr, vUv.x * sr + vUv.y * cr);
+
+  // Camera slightly ABOVE the equatorial plane (elev < 0 so pos.y = -ro.z * sin(elev) > 0):
+  // -> Front equatorial disk cuts cleanly across the LOWER-MIDDLE of the black sphere,
+  //    exposing the iconic large dark sphere above it!
+  // -> Giant towering upper gravitationally-lensed arch sweeps high over the top!
+  // -> Tighter luminous lower lensed crescent tucks cleanly underneath!
+  float camDist = 14.2;
+  float halfHeight = 6.5;
+  vec3 ro = vec3(0.0, 0.0, camDist);
+  vec3 target = vec3(uv.x * halfHeight, uv.y * halfHeight, 0.0);
+  vec3 rd = normalize(target - ro);
+
+  float elev = -clamp(uTiltAngle, 0.075, 0.135);
+  float ct = cos(elev);
+  float st = sin(elev);
+  vec3 pos = vec3(ro.x, ro.y * ct - ro.z * st, ro.y * st + ro.z * ct);
+  vec3 dir = normalize(vec3(rd.x, rd.y * ct - rd.z * st, rd.y * st + rd.z * ct));
+
+  // Conserved specific angular momentum squared h^2 = |p x v|^2
+  vec3 hVec = cross(pos, dir);
+  float h2 = dot(hVec, hVec);
+
+  vec3 accumCol = vec3(0.0);
+  float transmittance = 1.0;
+  bool captured = false;
+  float minR = 100.0;
+
+  // Exact Schwarzschild null geodesic ray-march: a = -1.5 * h^2 * p / r^5
+  for (int i = 0; i < ${bhSteps}; i++) {
+    float r2 = dot(pos, pos);
+    float r = sqrt(r2);
+    minR = min(minR, r);
+
+    if (r < 1.03) {
+      captured = true;
+      break;
+    }
+    if (r > 34.0 && dot(pos, dir) > 0.0) {
+      break;
+    }
+
+    float stepSize = clamp(0.085 * r, 0.022, 0.45);
+    vec3 prevPos = pos;
+
+    vec3 accel = (-1.5 * h2 / (r2 * r2 * r)) * pos;
+    dir = normalize(dir + accel * stepSize);
+    pos += dir * stepSize;
+
+    // Exact analytical equatorial plane crossing (zero discrete slab stepping artifacts!)
+    if (prevPos.y * pos.y <= 0.0 && i > 0) {
+      float frac = abs(prevPos.y) / (abs(prevPos.y) + abs(pos.y) + 1e-5);
+      vec3 hit = mix(prevPos, pos, frac);
+      float sr = length(hit.xz);
+
+      if (sr > 2.25 && sr < 17.5) {
+        float phi = atan(hit.z, hit.x);
+        float rn = clamp((sr - 2.25) / (17.5 - 2.25), 0.0, 1.0);
+
+        float innerFade = smoothstep(2.25, 2.85, sr);
+        float outerFade = pow(1.0 - smoothstep(0.04, 1.0, rn), 1.65);
+
+        vec2 gas = sampleSilkyDisk(sr, phi, uTime);
+        float density = gas.x;
+        float heatMod = gas.y;
+
+        // Subtle left-side Doppler brightening (matches reference where left wing glows brighter!)
+        vec3 diskVel = normalize(vec3(-hit.z, 0.0, hit.x));
+        float doppler = clamp(1.0 + 0.24 * dot(diskVel, -dir), 0.76, 1.34);
+
+        // Exact reference palette: warm dusty bronze -> rose-amber -> peach-gold -> warm ivory-white
+        vec3 dustyBronze = vec3(0.38, 0.16, 0.07);
+        vec3 roseAmber   = vec3(0.86, 0.45, 0.22);
+        vec3 peachGold   = vec3(0.99, 0.78, 0.56);
+        vec3 ivoryCream  = vec3(1.00, 0.97, 0.92);
+
+        float heat = clamp(pow(1.0 - rn, 0.62) * heatMod * doppler, 0.0, 1.45);
+        vec3 emit = mix(dustyBronze, roseAmber, smoothstep(0.04, 0.34, heat));
+        emit = mix(emit, peachGold, smoothstep(0.30, 0.72, heat));
+        emit = mix(emit, ivoryCream, smoothstep(0.68, 1.12, heat));
+
+        float iscoBoost = exp(-max(0.0, sr - 2.45) * 1.15) * (0.65 + 0.45 * density);
+        emit += vec3(1.0, 0.95, 0.88) * iscoBoost;
+
+        float diskAlpha = clamp(innerFade * outerFade * (0.58 + 0.45 * density), 0.0, 0.94);
+        accumCol += transmittance * emit * diskAlpha * 1.48;
+        transmittance *= (1.0 - diskAlpha * 0.82);
+        if (transmittance < 0.02) {
+          break;
+        }
+      }
+    }
+  }
+
+  // Delicate razor-thin pure-white Einstein Photon Ring hugging the exact black sphere
+  float photonRing = exp(-abs(minR - 1.503) * 34.0) * (captured ? 0.35 : 1.0);
+  float softRim    = exp(-abs(minR - 1.52) * 7.0) * (captured ? 0.0 : 0.34);
+  accumCol += transmittance * vec3(1.0, 0.98, 0.94) * photonRing * 1.65;
+  accumCol += transmittance * vec3(0.96, 0.72, 0.48) * softRim;
+
+  // Soft warm sepia-amber atmospheric haze enveloping the black hole
+  float radialDist = length(vec2(uv.x * 0.62, uv.y));
+  float warmHaze = exp(-radialDist * 2.1) * 0.22;
+  float diskGlow = exp(-abs(uv.y + 0.06) * 4.8) * exp(-abs(uv.x) * 0.52) * 0.26;
+  vec3 hazeCol = vec3(0.56, 0.32, 0.18) * warmHaze + vec3(0.95, 0.68, 0.45) * diskGlow;
+  accumCol += (captured ? 0.24 : transmittance) * hazeCol;
+
+  // Soft filmic tone-mapping preserving creamy highlights and dreamy sepia warmth
+  accumCol = (accumCol * (2.25 * accumCol + 0.04)) / (accumCol * (2.18 * accumCol + 0.65) + 0.16);
+
+  float edgeFade = smoothstep(1.0, 0.68, ellR);
+  float lum = max(accumCol.r, max(accumCol.g, accumCol.b));
+  float coverage = clamp(1.0 - transmittance + lum * 0.95, 0.0, 1.0);
+
+  float finalAlpha = captured ? 1.0 : coverage * edgeFade;
+  vec3 finalCol = captured ? accumCol : accumCol * edgeFade;
+
+  gl_FragColor = vec4(finalCol, finalAlpha * uIntensity);
+}
+`;
+
   return {
     sunVert,
     sunFrag,
@@ -776,5 +1005,7 @@ void main() {
     nebulaFrag,
     asteroidVert,
     asteroidFrag,
+    blackHoleVert,
+    blackHoleFrag,
   };
 };
