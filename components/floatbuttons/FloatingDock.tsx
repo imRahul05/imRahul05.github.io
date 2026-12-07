@@ -23,6 +23,16 @@ import { playMouseClickSound } from "../utils/mouseClickSound";
 import { cn } from "@/lib/utils";
 import { LiquidGlassFilter, useLiquidGlass } from "./LiquidGlass";
 import { prefetchRoute } from "../routes/Routes";
+import {
+  ORRERY_APPLY_DARK_EVENT,
+  orreryState,
+  restoreSun,
+  triggerSunCollapse,
+} from "../blueprint/orreryState";
+import {
+  startGargantuaScore,
+  stopGargantuaScore,
+} from "../utils/gargantuaAudio";
 
 // Safe interface for view transitions
 interface TransitionDocument extends Omit<Document, "startViewTransition"> {
@@ -171,12 +181,42 @@ export const FloatingDock: React.FC = () => {
     };
   }, [resetDimTimer]);
 
+  // Sync theme state when Gargantua black hole swallows light and activates Dark Mode
+  useEffect(() => {
+    const onApplyDark = () => {
+      setCurrentThemeIndex(1);
+    };
+    window.addEventListener(ORRERY_APPLY_DARK_EVENT, onApplyDark);
+    return () =>
+      window.removeEventListener(ORRERY_APPLY_DARK_EVENT, onApplyDark);
+  }, []);
+
   // Perform theme toggle using startViewTransition API with fallback
+  // On desktop HomePage, switching Light -> Dark triggers the Sun -> Gargantua sequence!
   const toggleTheme = useCallback(async () => {
     playMouseClickSound();
 
     const nextIndex = (currentThemeIndex + 1) % THEMES.length;
     const isNextDark = THEMES[nextIndex].name === "dark";
+
+    const canPlayGargantua =
+      location.pathname === "/" &&
+      window.matchMedia("(min-width: 768px)").matches &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (isNextDark && canPlayGargantua) {
+      if (orreryState.collapseMode === "collapsing") {
+        return;
+      }
+      startGargantuaScore();
+      triggerSunCollapse();
+      return;
+    }
+
+    if (!isNextDark) {
+      stopGargantuaScore();
+      restoreSun();
+    }
 
     // Freeze CSS transitions during the swap: otherwise glass shadows /
     // tints animate for ~300ms after the wipe and look out of sync.
@@ -214,7 +254,7 @@ export const FloatingDock: React.FC = () => {
         pseudoElement: "::view-transition-new(root)",
       },
     );
-  }, [currentThemeIndex]);
+  }, [currentThemeIndex, location.pathname]);
 
   // Build the list of navigation items
   const navItems: NavItem[] = [

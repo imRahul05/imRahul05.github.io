@@ -2,7 +2,14 @@ import { onThemeChange } from "@/lib/theme";
 import type React from "react";
 import { useEffect, useRef } from "react";
 import { DATA } from "../../data/data";
-import { ORRERY_FOCUS_EVENT, orreryState } from "./orreryState";
+import {
+  notifyCollapseMode,
+  notifyOrreryCollision,
+  ORRERY_COLLAPSE_EVENT,
+  ORRERY_FOCUS_EVENT,
+  orreryState,
+  requestApplyDarkMode,
+} from "./orreryState";
 import {
   buildSolarBodies,
   createSolarWebGLRenderer,
@@ -182,12 +189,59 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
 
     const displaced = new Map<string, DisplacedPlanet>();
     const destroyed = new Map<string, number>(); // name -> destroyedAt (seconds)
+    const swallowedByHole = new Set<string>();
     const explosions: CollisionExplosion[] = [];
     const bodyOverrides = new Map<string, BodyOverride>();
     let draggedPlanet: string | null = null;
     let hoveredPlanet: string | null = null;
+    let hasDraggedPlanet = false;
     let currentTimeSec = 0;
     let cameraShake = 0;
+
+    // Stellar Collapse -> Gargantua Black Hole sequence state
+    let collapseStartTime: number | null = null;
+    let supernovaFired = false;
+    let darkModeTriggered = false;
+
+    const applyDarkModeFromBlackHole = () => {
+      const root = document.documentElement;
+      root.setAttribute("data-theme", "dark");
+      root.classList.add("dark");
+      try {
+        localStorage.setItem("theme", "dark");
+      } catch {
+        // Ignore storage restrictions
+      }
+      requestApplyDarkMode();
+      readTheme();
+    };
+
+    const onCollapseCommand = (e: Event) => {
+      const cmd = (e as CustomEvent<"collapse" | "restore">).detail;
+      if (cmd === "collapse") {
+        if (collapseStartTime === null) {
+          collapseStartTime = currentTimeSec;
+          supernovaFired = false;
+          darkModeTriggered = false;
+          swallowedByHole.clear();
+          displaced.clear();
+          draggedPlanet = null;
+          notifyCollapseMode("collapsing");
+        }
+      } else {
+        collapseStartTime = null;
+        supernovaFired = false;
+        darkModeTriggered = false;
+        swallowedByHole.clear();
+        destroyed.clear();
+        displaced.clear();
+        draggedPlanet = null;
+        notifyCollapseMode("normal");
+      }
+      if (reduceMotion) {
+        requestDraw();
+      }
+    };
 
     const getEffectiveBodyPos = (
       body: (typeof bodies)[number],
@@ -260,6 +314,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       colA: RGB,
       colB: RGB,
       t: number,
+      countCollision = true,
     ) => {
       const shards: DebrisShard[] = [];
       const shardCount =
@@ -296,6 +351,9 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         shards,
       });
       cameraShake = Math.min(1.2, cameraShake + 0.85 * scale);
+      if (countCollision) {
+        notifyOrreryCollision();
+      }
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -313,6 +371,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         if (body) {
           const curPos = getEffectiveBodyPos(body, currentTimeSec);
           draggedPlanet = hit;
+          hasDraggedPlanet = true;
           displaced.set(hit, {
             pos: [curPos[0], curPos[1], curPos[2]],
             vel: [0, 0, 0],
@@ -756,10 +815,133 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         }
       }
 
-      // Build WebGL body override map for dragged / destroyed / reforming planets
+      // ---- Stellar Collapse -> Gargantua Black Hole Choreography ------
+      let activeSunRadius = SUN_RADIUS;
+      let sunDecay = 0;
+      let blackHoleIntensity = 0;
+      let blackHoleSize = 0.96;
+      let asteroidPull = 0;
+      let darknessWaveProgress = 0; // 0..1 expanding gravitational shadow veil
+
+      if (collapseStartTime !== null) {
+        const ce = Math.max(0, t - collapseStartTime);
+
+        if (ce < 2.2) {
+          // Stage 1: Red Giant expansion & core instability
+          const u = ce / 2.2;
+          sunDecay = u * 0.72;
+          const pulse = Math.sin(ce * 16) * 0.006 * u;
+          activeSunRadius = SUN_RADIUS * (1 + u * 0.52) + pulse;
+          cameraShake = Math.max(cameraShake, u * 0.14);
+        } else if (ce < 3.1) {
+          // Stage 2: Violent core implosion -> Supernova flash
+          const u = (ce - 2.2) / 0.9;
+          sunDecay = 0.72 + u * 0.28;
+          activeSunRadius =
+            SUN_RADIUS * 1.52 * Math.pow(Math.max(0, 1 - u), 2.2);
+          cameraShake = Math.max(cameraShake, 0.25 + u * 0.7);
+          if (ce >= 2.92 && !supernovaFired) {
+            supernovaFired = true;
+            spawnExplosion(
+              [0, 0, 0],
+              2.3,
+              [255, 240, 200],
+              [175, 215, 255],
+              t,
+              false,
+            );
+          }
+        } else {
+          // Stage 3 & 4: Gargantua born -> devours planets, asteroids & light -> Dark Mode
+          activeSunRadius = 0;
+          sunDecay = 1;
+          const bhAge = ce - 3.1;
+          const emerge = Math.min(1, bhAge / 1.15);
+          const smoothEmerge = emerge * emerge * (3 - 2 * emerge);
+          blackHoleIntensity = smoothEmerge;
+          blackHoleSize = 0.24 + smoothEmerge * 0.54;
+
+          if (ce >= 3.35 && !darkModeTriggered) {
+            darkModeTriggered = true;
+            applyDarkModeFromBlackHole();
+          }
+          if (ce >= 4.4) {
+            notifyCollapseMode("blackhole");
+          }
+
+          // Asteroid belt spirals rapidly into Gargantua
+          asteroidPull = Math.min(1, Math.max(0, (bhAge - 0.25) / 3.2));
+        }
+
+        // Expanding radial dark wave right across the light->dark transition (2.85s..4.05s)
+        if (ce > 2.85 && ce < 4.15) {
+          darknessWaveProgress = (ce - 2.85) / 1.3;
+        }
+      }
+
+      // Build WebGL body override map for dragged / destroyed / reforming / spiraling planets
       bodyOverrides.clear();
+      const collapseAgeAfterBh =
+        collapseStartTime !== null ? t - collapseStartTime - 3.1 : -1;
+
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
+
+        // During Gargantua accretion, spiral every planet inward & devour it!
+        if (collapseAgeAfterBh > 0) {
+          if (swallowedByHole.has(b.name)) {
+            bodyOverrides.set(b.name, { pos: [0, 0, 0], scale: 0 });
+            continue;
+          }
+          // Inner planets spiral in first, outer giants follow
+          const startDelay = (b.orbit - 0.62) * 2.15;
+          const pullRaw = Math.max(
+            0,
+            Math.min(1, (collapseAgeAfterBh - startDelay) / 2.25),
+          );
+          if (pullRaw > 0) {
+            const pull = pullRaw * pullRaw;
+            const baseAngle = b.phase + t * b.speed;
+            const spiralAngle = baseAngle + pull * 10.5;
+            const r = Math.max(0.05, b.orbit * (1 - pull * 0.94));
+            const cosI = Math.cos(b.inclination);
+            const sinI = Math.sin(b.inclination);
+            const cosO = Math.cos(b.ascendingNode);
+            const sinO = Math.sin(b.ascendingNode);
+            const lx = Math.cos(spiralAngle) * r;
+            const lz = Math.sin(spiralAngle) * r;
+            const y1 = -lz * sinI * (1 - pull * 0.85);
+            const z1 = lz * cosI;
+            const pos: Vec3 = [
+              lx * cosO - z1 * sinO,
+              y1,
+              lx * sinO + z1 * cosO,
+            ];
+
+            if (pullRaw >= 0.96) {
+              swallowedByHole.add(b.name);
+              spawnExplosion(
+                pos,
+                0.78,
+                [
+                  Math.round(b.colorB[0] * 255),
+                  Math.round(b.colorB[1] * 255),
+                  Math.round(b.colorB[2] * 255),
+                ],
+                [255, 195, 95],
+                t,
+                false,
+              );
+              bodyOverrides.set(b.name, { pos: [0, 0, 0], scale: 0 });
+              continue;
+            }
+
+            const spaghettifyScale = Math.max(0.12, 1 - pull * 0.72);
+            bodyOverrides.set(b.name, { pos, scale: spaghettifyScale });
+            continue;
+          }
+        }
+
         const scale = getBodyScale(b.name, t);
         const disp = displaced.get(b.name);
         if (disp || scale < 0.999) {
@@ -774,14 +956,18 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
 
       focusGlow += ((focused ? 1 : 0) - focusGlow) * 0.12;
 
-      // 1. Render realistic 3D WebGL solar system
+      // 1. Render realistic 3D WebGL solar system (or Gargantua black hole)
       if (glRenderer) {
         glRenderer.render(cam, bodies, {
           time: t,
           isDark,
           focusedName: focused,
           focusGlow,
-          sunRadius: SUN_RADIUS,
+          sunRadius: activeSunRadius,
+          sunDecay,
+          blackHoleIntensity,
+          blackHoleSize,
+          asteroidPull,
           bodyOverrides: bodyOverrides.size > 0 ? bodyOverrides : undefined,
         });
       }
@@ -811,14 +997,53 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
           drawFallback2D(t);
         }
 
+        // Pick one well-framed planet in Solar View to show a gentle "DRAG TO COLLIDE"
+        // cue until the user grabs their first planet.
+        let cuePlanetName: string | null = null;
+        if (
+          interactiveRef.current &&
+          !hasDraggedPlanet &&
+          !draggedPlanet &&
+          !hoveredPlanet
+        ) {
+          let bestScore = Infinity;
+          for (let i = 0; i < bodies.length; i++) {
+            const b = bodies[i];
+            if (getBodyScale(b.name, t) < 0.8) {
+              continue;
+            }
+            const wp = getEffectiveBodyPos(b, t);
+            const p = project(wp[0], wp[1], wp[2]);
+            if (
+              p[0] > width * 0.16 &&
+              p[0] < width * 0.84 &&
+              p[1] > height * 0.18 &&
+              p[1] < height * 0.8
+            ) {
+              const distFromCenter = Math.hypot(
+                p[0] - width * 0.5,
+                p[1] - height * 0.5,
+              );
+              const score = Math.abs(
+                distFromCenter - Math.min(width, height) * 0.28,
+              );
+              if (score < bestScore) {
+                bestScore = score;
+                cuePlanetName = b.name;
+              }
+            }
+          }
+        }
+
         // ---- Planet focus reticles & CAD labels -------------------------
         bodies.forEach((b) => {
-          const scale = getBodyScale(b.name, t);
+          const override = bodyOverrides.get(b.name);
+          const scale = override ? override.scale : getBodyScale(b.name, t);
           if (scale < 0.15) {
             return;
           }
           const a = b.phase + t * b.speed;
-          const wp = getEffectiveBodyPos(b, t);
+          const wp = override ? override.pos : getEffectiveBodyPos(b, t);
           const p = project(wp[0], wp[1], wp[2]);
           const isFocused = focused === b.name;
           const isGrabbed = draggedPlanet === b.name;
@@ -826,9 +1051,24 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
             interactiveRef.current &&
             hoveredPlanet === b.name &&
             !draggedPlanet;
+          const isCue = cuePlanetName === b.name;
           const dim = focused && !isFocused ? 1 - focusGlow * 0.65 : 1;
           const da = depthAlpha(p[2]) * dim * scale;
           const r = Math.max(4, b.size * scale * p[3]);
+
+          // Gentle pulsing dashed grab ring on one planet until first drag
+          if (isCue) {
+            const pulse = 0.5 + 0.5 * Math.sin(t * 3.2);
+            const cueR = r * (b.ringed ? 1.55 : 1.25) + 7 + pulse * 5;
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], cueR, 0, TAU);
+            ctx.strokeStyle = rgba(accent, 0.45 + 0.35 * pulse);
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+            ctx.restore();
+          }
 
           // Focus / drag / hover targeting reticle
           if (isFocused || isGrabbed || isHovered) {
@@ -836,7 +1076,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
             const arm = 6;
             ctx.strokeStyle = rgba(
               isGrabbed ? [255, 168, 64] : accent,
-              isFocused ? focusGlow : isGrabbed ? 0.95 : 0.65,
+              isFocused ? focusGlow : isGrabbed ? 0.95 : 0.8,
             );
             ctx.lineWidth = isGrabbed ? 1.8 : 1.4;
             for (const [sx, sy] of [
@@ -853,6 +1093,42 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
             }
           }
 
+          // While dragging a planet, draw a subtle targeting lock line to the nearest
+          // planet or Sun when close enough to collide
+          if (isGrabbed) {
+            let nearestPos: Vec3 | null = [0, 0, 0];
+            let nearestDist = Math.hypot(wp[0], wp[1], wp[2]);
+            for (let j = 0; j < bodies.length; j++) {
+              const other = bodies[j];
+              if (other.name === b.name || getBodyScale(other.name, t) < 0.5) {
+                continue;
+              }
+              const owp = getEffectiveBodyPos(other, t);
+              const d = Math.hypot(
+                wp[0] - owp[0],
+                wp[1] - owp[1],
+                wp[2] - owp[2],
+              );
+              if (d < nearestDist) {
+                nearestDist = d;
+                nearestPos = owp;
+              }
+            }
+            if (nearestPos && nearestDist < 0.52) {
+              const tp = project(nearestPos[0], nearestPos[1], nearestPos[2]);
+              const proximity = Math.max(0, 1 - nearestDist / 0.52);
+              ctx.save();
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(p[0], p[1]);
+              ctx.lineTo(tp[0], tp[1]);
+              ctx.strokeStyle = rgba([255, 168, 64], 0.35 + proximity * 0.55);
+              ctx.lineWidth = 1.2 + proximity * 0.8;
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+
           // CAD-style leader annotation
           if (!mobile || isFocused || isGrabbed) {
             const dir = p[0] >= cx ? 1 : -1;
@@ -864,29 +1140,72 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
             ctx.moveTo(p[0] + dir * r * 0.8, p[1] - r * 0.72);
             ctx.lineTo(lx, ly);
             ctx.lineTo(lx + dir * shelf, ly);
-            ctx.strokeStyle = rgba(isFocused ? accent : fg, 0.36 * da);
+            ctx.strokeStyle = rgba(
+              isFocused || isHovered || isCue ? accent : fg,
+              (isCue || isHovered ? 0.6 : 0.36) * da,
+            );
             ctx.lineWidth = 1;
             ctx.stroke();
 
             ctx.textAlign = dir > 0 ? "left" : "right";
-            setFont(monoFont(isFocused ? 11 : 10, isFocused ? 600 : 500));
+            setFont(
+              monoFont(
+                isFocused || isHovered || isGrabbed ? 11 : 10,
+                isFocused || isHovered || isGrabbed ? 600 : 500,
+              ),
+            );
             ctx.fillStyle = rgba(
-              isFocused ? accent : fg,
-              (isFocused ? 1 : 0.68) * da,
+              isGrabbed
+                ? [255, 168, 64]
+                : isFocused || isHovered || isCue
+                  ? accent
+                  : fg,
+              (isFocused || isHovered || isGrabbed || isCue ? 1 : 0.68) * da,
             );
             ctx.fillText(b.name.toUpperCase(), lx + dir * (shelf + 4), ly + 3);
-            setFont(monoFont(8.5, 400));
-            ctx.fillStyle = rgba(fg, 0.36 * da);
+            setFont(monoFont(8.5, isHovered || isCue || isGrabbed ? 600 : 400));
+            ctx.fillStyle = rgba(
+              isGrabbed ? [255, 168, 64] : isHovered || isCue ? accent : fg,
+              (isHovered || isCue || isGrabbed ? 0.88 : 0.36) * da,
+            );
             const deg = ((((a * 180) / Math.PI) % 360) + 360) % 360;
             ctx.fillText(
               isGrabbed
-                ? "DRAGGING · COLLIDE!"
-                : `r ${b.orbit.toFixed(2)} AU · θ ${deg.toFixed(0).padStart(3, "0")}°`,
+                ? "SMASH INTO PLANET OR SUN!"
+                : isHovered || isCue
+                  ? "DRAG TO COLLIDE"
+                  : `r ${b.orbit.toFixed(2)} AU · θ ${deg.toFixed(0).padStart(3, "0")}°`,
               lx + dir * (shelf + 4),
               ly + 14,
             );
           }
         });
+
+        // ---- Gravitational Darkness Wave during light -> dark switch ----
+        if (darknessWaveProgress > 0 && darknessWaveProgress < 1) {
+          const maxR = Math.hypot(width, height) * 0.85;
+          const waveR = Math.pow(darknessWaveProgress, 0.72) * maxR;
+          const fade = Math.sin(darknessWaveProgress * Math.PI);
+          const g = ctx.createRadialGradient(
+            cx,
+            cy,
+            waveR * 0.18,
+            cx,
+            cy,
+            Math.max(10, waveR),
+          );
+          g.addColorStop(0, `rgba(6, 6, 10, ${(fade * 0.82).toFixed(3)})`);
+          g.addColorStop(0.65, `rgba(12, 10, 18, ${(fade * 0.55).toFixed(3)})`);
+          g.addColorStop(
+            0.9,
+            `rgba(255, 165, 68, ${(fade * 0.25).toFixed(3)})`,
+          );
+          g.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, Math.max(10, waveR), 0, TAU);
+          ctx.fill();
+        }
 
         // ---- 3D Planetary Collision Destruction FX ----------------------
         for (let eIdx = explosions.length - 1; eIdx >= 0; eIdx--) {
@@ -1201,6 +1520,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
     window.addEventListener("touchend", onTouchEnd, { passive: true });
     window.addEventListener("touchcancel", onTouchEnd, { passive: true });
     window.addEventListener(ORRERY_FOCUS_EVENT, onFocus);
+    window.addEventListener(ORRERY_COLLAPSE_EVENT, onCollapseCommand);
     document.addEventListener("visibilitychange", onVisibility);
 
     document.fonts?.ready.then(() => requestDraw()).catch(() => undefined);
@@ -1230,6 +1550,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       window.removeEventListener("touchend", onTouchEnd);
       window.removeEventListener("touchcancel", onTouchEnd);
       window.removeEventListener(ORRERY_FOCUS_EVENT, onFocus);
+      window.removeEventListener(ORRERY_COLLAPSE_EVENT, onCollapseCommand);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);

@@ -1,6 +1,15 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Mail, MapPin, ArrowRight, BookOpen, Eye, Orbit } from "lucide-react";
+import {
+  Mail,
+  MapPin,
+  ArrowRight,
+  BookOpen,
+  Eye,
+  Orbit,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { GithubIcon, LinkedinIcon } from "@/components/BrandIcons";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -26,11 +35,22 @@ import {
 } from "../components/blueprint/ViewportChrome";
 import { ScrambleText } from "../components/blueprint/ScrambleText";
 import { DimensionLine } from "../components/blueprint/DimensionLine";
-import { focusOrreryBody } from "../components/blueprint/orreryState";
+import {
+  focusOrreryBody,
+  ORRERY_COLLAPSE_STATE_EVENT,
+  ORRERY_COLLISION_EVENT,
+  orreryState,
+} from "../components/blueprint/orreryState";
+import type { SolarCollapseMode } from "../components/blueprint/orreryState";
 import { useReveal } from "../components/blueprint/useReveal";
 import { cdnImage, cdnVideo } from "@/lib/cdn";
 import { afterLoadIdle } from "@/lib/idle";
 import { NowBuilding } from "../components/iso/NowBuilding";
+import {
+  getGargantuaMuted,
+  setGargantuaMuted,
+  stopGargantuaScore,
+} from "../components/utils/gargantuaAudio";
 
 // Dynamically loaded ONLY on tablet, laptop & desktop (>= 768px) so mobile
 // phones never download, parse, or run WebGL / shader code.
@@ -56,6 +76,27 @@ export const HomePage: React.FC = () => {
     return window.matchMedia(SOLAR_MEDIA_QUERY).matches;
   });
   const [isCardHidden, setIsCardHidden] = useState(false);
+  const [collisionCount, setCollisionCount] = useState<number>(
+    () => orreryState.collisions,
+  );
+  const [collapseMode, setCollapseMode] = useState<SolarCollapseMode>(
+    () => orreryState.collapseMode,
+  );
+  const [isCollapseCurtain, setIsCollapseCurtain] = useState(false);
+  const [isScoreMuted, setIsScoreMuted] = useState<boolean>(() =>
+    getGargantuaMuted(),
+  );
+  const [hasTriedSolarView, setHasTriedSolarView] = useState<boolean>(() => {
+    if (typeof window === "undefined") {
+      return true;
+    }
+    try {
+      return sessionStorage.getItem("solar-view-tried") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [showSolarNudge, setShowSolarNudge] = useState(false);
   const [isIntroReveal, setIsIntroReveal] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return false;
@@ -91,6 +132,58 @@ export const HomePage: React.FC = () => {
     }, 1350);
     return () => window.clearTimeout(timer);
   }, [isIntroReveal]);
+
+  // Subtle one-time CAD nudge below Solar View button after intro settles
+  useEffect(() => {
+    if (!isSolarSupported || hasTriedSolarView || isCardHidden) {
+      return;
+    }
+    const showTimer = window.setTimeout(() => setShowSolarNudge(true), 2200);
+    const hideTimer = window.setTimeout(() => setShowSolarNudge(false), 9200);
+    return () => {
+      window.clearTimeout(showTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, [isSolarSupported, hasTriedSolarView, isCardHidden]);
+
+  // Track planetary collisions and stellar collapse phase in Solar View
+  useEffect(() => {
+    let revealTimer: number | null = null;
+    const onCollision = (e: Event) => {
+      setCollisionCount((e as CustomEvent<number>).detail);
+    };
+    const onCollapseState = (e: Event) => {
+      const mode = (e as CustomEvent<SolarCollapseMode>).detail;
+      setCollapseMode(mode);
+      if (revealTimer !== null) {
+        window.clearTimeout(revealTimer);
+        revealTimer = null;
+      }
+      if (mode === "collapsing") {
+        // Temporarily part the portfolio card so the user watches the Sun collapse into Gargantua
+        setIsIntroReveal(false);
+        setShowSolarNudge(false);
+        setIsCollapseCurtain(true);
+      } else if (mode === "blackhole") {
+        // After Gargantua emerges & devours the system, smoothly bring the Dark Mode card back
+        revealTimer = window.setTimeout(() => {
+          setIsCollapseCurtain(false);
+        }, 1600);
+      } else {
+        setIsCollapseCurtain(false);
+      }
+    };
+    window.addEventListener(ORRERY_COLLISION_EVENT, onCollision);
+    window.addEventListener(ORRERY_COLLAPSE_STATE_EVENT, onCollapseState);
+    return () => {
+      if (revealTimer !== null) {
+        window.clearTimeout(revealTimer);
+      }
+      window.removeEventListener(ORRERY_COLLISION_EVENT, onCollision);
+      window.removeEventListener(ORRERY_COLLAPSE_STATE_EVENT, onCollapseState);
+      stopGargantuaScore();
+    };
+  }, []);
 
   // Allow Escape key to restore the portfolio card when in Solar View
   useEffect(() => {
@@ -249,7 +342,8 @@ export const HomePage: React.FC = () => {
     });
   };
 
-  const isSheetHidden = isSolarSupported && (isCardHidden || isIntroReveal);
+  const isSheetHidden =
+    isSolarSupported && (isCardHidden || isIntroReveal || isCollapseCurtain);
 
   return (
     <div className="relative min-h-screen [overflow-anchor:none]">
@@ -270,50 +364,123 @@ export const HomePage: React.FC = () => {
       <ViewportBackChrome />
       <ViewportFrontChrome />
 
-      {/* Standalone Solar View toggle next to ⌘K (tablet, laptop & desktop only) */}
+      {/* Standalone Solar View & audio mute controls next to ⌘K (tablet, laptop & desktop only) */}
       {isSolarSupported && (
-        <button
-          type="button"
-          onClick={() => {
-            setIsIntroReveal(false);
-            setIsCardHidden((prev) => !prev);
-          }}
-          aria-pressed={isCardHidden}
-          aria-label={
-            isCardHidden
-              ? "Show portfolio card"
-              : "Hide portfolio card to view full 3D solar system"
-          }
-          className={cn(
-            "cad-btn fixed top-5 right-[4.8rem] z-[900] inline-flex cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-1.5 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground backdrop-blur-md",
-            isCardHidden && "border-accent text-accent",
+        <div className="group/solar fixed top-5 right-[4.8rem] z-[900] flex flex-col items-end">
+          <div className="flex items-center gap-2">
+            {/* Mute/unmute audio toggle while Gargantua score is playing in Dark Mode */}
+            {collapseMode !== "normal" && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isScoreMuted;
+                  setIsScoreMuted(next);
+                  setGargantuaMuted(next);
+                }}
+                aria-label={
+                  isScoreMuted ? "Unmute space score" : "Mute space score"
+                }
+                className="cad-btn inline-flex cursor-pointer items-center justify-center bg-card/92 px-2 py-1.5 font-mono text-[0.7rem] text-foreground backdrop-blur-md"
+              >
+                {isScoreMuted ? (
+                  <VolumeX size={13} className="text-muted-foreground" />
+                ) : (
+                  <Volume2 size={13} className="text-amber-500" />
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsIntroReveal(false);
+                setIsCollapseCurtain(false);
+                setShowSolarNudge(false);
+                if (!hasTriedSolarView) {
+                  setHasTriedSolarView(true);
+                  try {
+                    sessionStorage.setItem("solar-view-tried", "1");
+                  } catch {
+                    // Ignore storage restrictions
+                  }
+                }
+                setIsCardHidden((prev) => !prev);
+              }}
+              onMouseEnter={() => setShowSolarNudge(false)}
+              aria-pressed={isCardHidden}
+              aria-label={
+                isCardHidden
+                  ? "Show portfolio card"
+                  : "Hide portfolio card to view full 3D solar system and collide planets"
+              }
+              className={cn(
+                "cad-btn relative inline-flex cursor-pointer items-center gap-1.5 bg-card/92 px-3 py-1.5 font-mono text-[0.7rem] font-medium tracking-[0.04em] text-foreground backdrop-blur-md",
+                isCardHidden && "border-accent text-accent",
+              )}
+            >
+              {isCardHidden ? (
+                <>
+                  <Eye size={13} className="text-accent" />
+                  <span>Show Card</span>
+                </>
+              ) : (
+                <>
+                  <Orbit size={13} className="text-accent" />
+                  <span>Solar View</span>
+                  {!hasTriedSolarView && (
+                    <span
+                      aria-hidden="true"
+                      className="ml-0.5 h-1.5 w-1.5 animate-pulse-glow rounded-full bg-accent"
+                    />
+                  )}
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Subtle non-disruptive discovery hint below the Solar View button */}
+          {!isCardHidden && (
+            <div
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none mt-1.5 border border-border-light bg-background/90 px-2 py-1 font-mono text-[0.58rem] tracking-[0.06em] whitespace-nowrap text-muted-foreground uppercase backdrop-blur-md transition-opacity duration-300",
+                showSolarNudge
+                  ? "opacity-100"
+                  : "opacity-0 group-hover/solar:opacity-100",
+              )}
+            >
+              Drag &amp; collide planets
+            </div>
           )}
-        >
-          {isCardHidden ? (
-            <>
-              <Eye size={13} className="text-accent" />
-              <span>Show Card</span>
-            </>
-          ) : (
-            <>
-              <Orbit size={13} className="text-accent" />
-              <span>Solar View</span>
-            </>
-          )}
-        </button>
+        </div>
       )}
 
       {/* Subtle interactive hint bar when the data card is hidden */}
       {isSolarSupported && isCardHidden && (
         <div
           role="status"
-          className="pointer-events-none fixed top-5 left-1/2 z-[890] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 border border-border-light bg-background/85 px-3 py-1.5 font-mono text-[0.62rem] tracking-[0.07em] whitespace-nowrap text-muted-foreground uppercase backdrop-blur-md"
+          className="pointer-events-none fixed top-5 left-1/2 z-[890] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 border border-border-light bg-background/85 px-3 py-1.5 font-mono text-[0.62rem] tracking-[0.07em] whitespace-nowrap text-muted-foreground uppercase backdrop-blur-md"
         >
           <span className="h-1.5 w-1.5 shrink-0 animate-pulse-glow rounded-full bg-accent" />
-          <span>
-            Solar View · Drag planets to collide · Drag space to orbit · Scroll
-            to zoom
+          <span className="text-foreground">Drag planet to collide</span>
+          <span aria-hidden="true" className="text-border">
+            ·
           </span>
+          <span>Drag space to orbit</span>
+          <span aria-hidden="true" className="text-border">
+            ·
+          </span>
+          <span>Scroll to zoom</span>
+          {collisionCount > 0 && (
+            <>
+              <span aria-hidden="true" className="text-border">
+                ·
+              </span>
+              <span className="font-semibold text-amber-500 dark:text-amber-400">
+                {collisionCount} {collisionCount === 1 ? "impact" : "impacts"}
+              </span>
+            </>
+          )}
         </div>
       )}
 

@@ -182,6 +182,10 @@ export interface SolarRenderState {
   focusedName: string | null;
   focusGlow: number;
   sunRadius: number;
+  sunDecay?: number; // 0 = healthy Sun, 0..1 = decaying red giant -> core implosion
+  blackHoleIntensity?: number; // 0 = no black hole, 0..1 = Gargantua active
+  blackHoleSize?: number; // world-space half-size of Gargantua billboard
+  asteroidPull?: number; // 0 = normal belt, 0..1 = spiraling into Gargantua
   bodyOverrides?: Map<string, BodyOverride>;
 }
 
@@ -999,6 +1003,7 @@ interface UniformLocations {
     uRadius: WebGLUniformLocation | null;
     uTime: WebGLUniformLocation | null;
     uDark: WebGLUniformLocation | null;
+    uDecay: WebGLUniformLocation | null;
   };
   corona: {
     aQuad: number;
@@ -1074,7 +1079,18 @@ interface UniformLocations {
     uCy: WebGLUniformLocation | null;
     uTime: WebGLUniformLocation | null;
     uBeltPlane: WebGLUniformLocation | null;
+    uPull: WebGLUniformLocation | null;
     uDark: WebGLUniformLocation | null;
+  };
+  blackHole: {
+    aQuad: number;
+    uCamTrig: WebGLUniformLocation | null;
+    uProjInfo: WebGLUniformLocation | null;
+    uCy: WebGLUniformLocation | null;
+    uSize: WebGLUniformLocation | null;
+    uTime: WebGLUniformLocation | null;
+    uIntensity: WebGLUniformLocation | null;
+    uTiltAngle: WebGLUniformLocation | null;
   };
 }
 
@@ -1108,6 +1124,11 @@ export const createSolarWebGLRenderer = (
     shaders.asteroidVert,
     shaders.asteroidFrag,
   );
+  const blackHoleProg = createProgram(
+    gl,
+    shaders.blackHoleVert,
+    shaders.blackHoleFrag,
+  );
 
   if (
     !sunProg ||
@@ -1116,7 +1137,8 @@ export const createSolarWebGLRenderer = (
     !ringProg ||
     !pointsProg ||
     !nebulaProg ||
-    !asteroidProg
+    !asteroidProg ||
+    !blackHoleProg
   ) {
     [
       sunProg,
@@ -1126,6 +1148,7 @@ export const createSolarWebGLRenderer = (
       pointsProg,
       nebulaProg,
       asteroidProg,
+      blackHoleProg,
     ].forEach((p) => {
       if (p) {
         gl.deleteProgram(p);
@@ -1143,6 +1166,7 @@ export const createSolarWebGLRenderer = (
       uRadius: gl.getUniformLocation(sunProg, "uRadius"),
       uTime: gl.getUniformLocation(sunProg, "uTime"),
       uDark: gl.getUniformLocation(sunProg, "uDark"),
+      uDecay: gl.getUniformLocation(sunProg, "uDecay"),
     },
     corona: {
       aQuad: gl.getAttribLocation(coronaProg, "aQuad"),
@@ -1218,7 +1242,18 @@ export const createSolarWebGLRenderer = (
       uCy: gl.getUniformLocation(asteroidProg, "uCy"),
       uTime: gl.getUniformLocation(asteroidProg, "uTime"),
       uBeltPlane: gl.getUniformLocation(asteroidProg, "uBeltPlane"),
+      uPull: gl.getUniformLocation(asteroidProg, "uPull"),
       uDark: gl.getUniformLocation(asteroidProg, "uDark"),
+    },
+    blackHole: {
+      aQuad: gl.getAttribLocation(blackHoleProg, "aQuad"),
+      uCamTrig: gl.getUniformLocation(blackHoleProg, "uCamTrig"),
+      uProjInfo: gl.getUniformLocation(blackHoleProg, "uProjInfo"),
+      uCy: gl.getUniformLocation(blackHoleProg, "uCy"),
+      uSize: gl.getUniformLocation(blackHoleProg, "uSize"),
+      uTime: gl.getUniformLocation(blackHoleProg, "uTime"),
+      uIntensity: gl.getUniformLocation(blackHoleProg, "uIntensity"),
+      uTiltAngle: gl.getUniformLocation(blackHoleProg, "uTiltAngle"),
     },
   };
 
@@ -1398,38 +1433,58 @@ export const createSolarWebGLRenderer = (
     gl.blendFunc(gl.SRC_ALPHA, state.isDark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
     bindPointCloud(starCloud, cam, state.time, 0.0, state.isDark ? 0.92 : 0.34);
 
-    // 3. Asteroid Belt (depth tested so planets & Sun occlude it naturally)
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    bindPointCloud(
-      asteroidCloud,
-      cam,
-      state.time,
-      0.025,
-      state.isDark ? 0.52 : 0.36,
-    );
+    const asteroidPull = state.asteroidPull ?? 0;
+    const sunDecay = state.sunDecay ?? 0;
+    const bhIntensity = state.blackHoleIntensity ?? 0;
+
+    // 3. Asteroid Belt dust (fades as Gargantua devours the belt)
+    if (asteroidPull < 0.92) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      bindPointCloud(
+        asteroidCloud,
+        cam,
+        state.time,
+        0.025 + asteroidPull * 0.2,
+        (state.isDark ? 0.52 : 0.36) * (1 - asteroidPull),
+      );
+    }
 
     // 4. Opaque 3D Spheres: Sun Photosphere + All Planets + Natural Moons
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
 
-    // --- 4a. Sun Photosphere ---
-    gl.useProgram(sunProg);
-    gl.uniform4f(locs.sun.uCamTrig, cam.cosY, cam.sinY, cam.cosP, cam.sinP);
-    gl.uniform4f(locs.sun.uProjInfo, cam.camDist, cam.F, cam.width, cam.height);
-    gl.uniform1f(locs.sun.uCy, cam.cy);
-    gl.uniform1f(locs.sun.uRadius, state.sunRadius);
-    gl.uniform1f(locs.sun.uTime, state.time);
-    gl.uniform1f(locs.sun.uDark, darkFlag);
+    // --- 4a. Sun Photosphere (hidden once collapsed into Gargantua) ---
+    if (state.sunRadius > 0.004) {
+      gl.useProgram(sunProg);
+      gl.uniform4f(locs.sun.uCamTrig, cam.cosY, cam.sinY, cam.cosP, cam.sinP);
+      gl.uniform4f(
+        locs.sun.uProjInfo,
+        cam.camDist,
+        cam.F,
+        cam.width,
+        cam.height,
+      );
+      gl.uniform1f(locs.sun.uCy, cam.cy);
+      gl.uniform1f(locs.sun.uRadius, state.sunRadius);
+      gl.uniform1f(locs.sun.uTime, state.time);
+      gl.uniform1f(locs.sun.uDark, darkFlag);
+      gl.uniform1f(locs.sun.uDecay, sunDecay);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, sphereVbo);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIbo);
-    gl.enableVertexAttribArray(locs.sun.aPos);
-    gl.vertexAttribPointer(locs.sun.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.drawElements(gl.TRIANGLES, sphere.indices.length, gl.UNSIGNED_SHORT, 0);
-    gl.disableVertexAttribArray(locs.sun.aPos);
+      gl.bindBuffer(gl.ARRAY_BUFFER, sphereVbo);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIbo);
+      gl.enableVertexAttribArray(locs.sun.aPos);
+      gl.vertexAttribPointer(locs.sun.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.drawElements(
+        gl.TRIANGLES,
+        sphere.indices.length,
+        gl.UNSIGNED_SHORT,
+        0,
+      );
+      gl.disableVertexAttribArray(locs.sun.aPos);
+    }
 
     // --- 4b. Planets & Moons ---
     gl.useProgram(planetProg);
@@ -1522,67 +1577,77 @@ export const createSolarWebGLRenderer = (
     }
     gl.disableVertexAttribArray(locs.planet.aPos);
 
-    // --- 4c. 3D Tumbling Rocky Asteroid Belt ---
-    gl.useProgram(asteroidProg);
-    gl.uniform4f(
-      locs.asteroid.uCamTrig,
-      cam.cosY,
-      cam.sinY,
-      cam.cosP,
-      cam.sinP,
-    );
-    gl.uniform4f(
-      locs.asteroid.uProjInfo,
-      cam.camDist,
-      cam.F,
-      cam.width,
-      cam.height,
-    );
-    gl.uniform1f(locs.asteroid.uCy, cam.cy);
-    gl.uniform1f(locs.asteroid.uTime, state.time);
-    gl.uniform4f(
-      locs.asteroid.uBeltPlane,
-      beltCosI,
-      beltSinI,
-      beltCosO,
-      beltSinO,
-    );
-    gl.uniform1f(locs.asteroid.uDark, darkFlag);
+    // --- 4c. 3D Tumbling Rocky Asteroid Belt (spirals inward when Gargantua pulls) ---
+    if (asteroidPull < 0.98) {
+      gl.useProgram(asteroidProg);
+      gl.uniform4f(
+        locs.asteroid.uCamTrig,
+        cam.cosY,
+        cam.sinY,
+        cam.cosP,
+        cam.sinP,
+      );
+      gl.uniform4f(
+        locs.asteroid.uProjInfo,
+        cam.camDist,
+        cam.F,
+        cam.width,
+        cam.height,
+      );
+      gl.uniform1f(locs.asteroid.uCy, cam.cy);
+      gl.uniform1f(locs.asteroid.uTime, state.time);
+      gl.uniform4f(
+        locs.asteroid.uBeltPlane,
+        beltCosI,
+        beltSinI,
+        beltCosO,
+        beltSinO,
+      );
+      gl.uniform1f(locs.asteroid.uPull, asteroidPull);
+      gl.uniform1f(locs.asteroid.uDark, darkFlag);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, astLocalPosVbo);
-    gl.enableVertexAttribArray(locs.asteroid.aLocalPos);
-    gl.vertexAttribPointer(locs.asteroid.aLocalPos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, astLocalPosVbo);
+      gl.enableVertexAttribArray(locs.asteroid.aLocalPos);
+      gl.vertexAttribPointer(locs.asteroid.aLocalPos, 3, gl.FLOAT, false, 0, 0);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, astNormalVbo);
-    gl.enableVertexAttribArray(locs.asteroid.aNormal);
-    gl.vertexAttribPointer(locs.asteroid.aNormal, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, astNormalVbo);
+      gl.enableVertexAttribArray(locs.asteroid.aNormal);
+      gl.vertexAttribPointer(locs.asteroid.aNormal, 3, gl.FLOAT, false, 0, 0);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, astOrbitVbo);
-    gl.enableVertexAttribArray(locs.asteroid.aOrbitParams);
-    gl.vertexAttribPointer(
-      locs.asteroid.aOrbitParams,
-      4,
-      gl.FLOAT,
-      false,
-      0,
-      0,
-    );
+      gl.bindBuffer(gl.ARRAY_BUFFER, astOrbitVbo);
+      gl.enableVertexAttribArray(locs.asteroid.aOrbitParams);
+      gl.vertexAttribPointer(
+        locs.asteroid.aOrbitParams,
+        4,
+        gl.FLOAT,
+        false,
+        0,
+        0,
+      );
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, astSpinVbo);
-    gl.enableVertexAttribArray(locs.asteroid.aSpinParams);
-    gl.vertexAttribPointer(locs.asteroid.aSpinParams, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, astSpinVbo);
+      gl.enableVertexAttribArray(locs.asteroid.aSpinParams);
+      gl.vertexAttribPointer(
+        locs.asteroid.aSpinParams,
+        3,
+        gl.FLOAT,
+        false,
+        0,
+        0,
+      );
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, astColorVbo);
-    gl.enableVertexAttribArray(locs.asteroid.aColor);
-    gl.vertexAttribPointer(locs.asteroid.aColor, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, astColorVbo);
+      gl.enableVertexAttribArray(locs.asteroid.aColor);
+      gl.vertexAttribPointer(locs.asteroid.aColor, 3, gl.FLOAT, false, 0, 0);
 
-    gl.drawArrays(gl.TRIANGLES, 0, asteroidMesh.vertexCount);
+      gl.drawArrays(gl.TRIANGLES, 0, asteroidMesh.vertexCount);
 
-    gl.disableVertexAttribArray(locs.asteroid.aLocalPos);
-    gl.disableVertexAttribArray(locs.asteroid.aNormal);
-    gl.disableVertexAttribArray(locs.asteroid.aOrbitParams);
-    gl.disableVertexAttribArray(locs.asteroid.aSpinParams);
-    gl.disableVertexAttribArray(locs.asteroid.aColor);
+      gl.disableVertexAttribArray(locs.asteroid.aLocalPos);
+      gl.disableVertexAttribArray(locs.asteroid.aNormal);
+      gl.disableVertexAttribArray(locs.asteroid.aOrbitParams);
+      gl.disableVertexAttribArray(locs.asteroid.aSpinParams);
+      gl.disableVertexAttribArray(locs.asteroid.aColor);
+    }
 
     // 5. Translucent Planetary Rings (depth tested against planets, no depth write)
     gl.enable(gl.DEPTH_TEST);
@@ -1643,33 +1708,83 @@ export const createSolarWebGLRenderer = (
     gl.disableVertexAttribArray(locs.ring.aPos);
     gl.disableVertexAttribArray(locs.ring.aRingT);
 
-    // 6. Volumetric Solar Corona & Radiating Halo (depth-tested so foreground planets transit in front of the corona!)
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, state.isDark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+    // 6. Volumetric Solar Corona & Radiating Halo (only while Sun is alive)
+    if (state.sunRadius > 0.004) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(
+        gl.SRC_ALPHA,
+        state.isDark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA,
+      );
 
-    const coronaSize = state.sunRadius * 4.4;
-    gl.useProgram(coronaProg);
-    gl.uniform4f(locs.corona.uCamTrig, cam.cosY, cam.sinY, cam.cosP, cam.sinP);
-    gl.uniform4f(
-      locs.corona.uProjInfo,
-      cam.camDist,
-      cam.F,
-      cam.width,
-      cam.height,
-    );
-    gl.uniform1f(locs.corona.uCy, cam.cy);
-    gl.uniform1f(locs.corona.uSize, coronaSize);
-    gl.uniform1f(locs.corona.uTime, state.time);
-    gl.uniform1f(locs.corona.uDark, darkFlag);
-    gl.uniform1f(locs.corona.uSunRatio, state.sunRadius / coronaSize);
+      const coronaSize = state.sunRadius * 4.4;
+      gl.useProgram(coronaProg);
+      gl.uniform4f(
+        locs.corona.uCamTrig,
+        cam.cosY,
+        cam.sinY,
+        cam.cosP,
+        cam.sinP,
+      );
+      gl.uniform4f(
+        locs.corona.uProjInfo,
+        cam.camDist,
+        cam.F,
+        cam.width,
+        cam.height,
+      );
+      gl.uniform1f(locs.corona.uCy, cam.cy);
+      gl.uniform1f(locs.corona.uSize, coronaSize);
+      gl.uniform1f(locs.corona.uTime, state.time);
+      gl.uniform1f(locs.corona.uDark, darkFlag);
+      gl.uniform1f(locs.corona.uSunRatio, state.sunRadius / coronaSize);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-    gl.enableVertexAttribArray(locs.corona.aQuad);
-    gl.vertexAttribPointer(locs.corona.aQuad, 2, gl.FLOAT, false, 0, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.disableVertexAttribArray(locs.corona.aQuad);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.enableVertexAttribArray(locs.corona.aQuad);
+      gl.vertexAttribPointer(locs.corona.aQuad, 2, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disableVertexAttribArray(locs.corona.aQuad);
+    }
+
+    // 7. Gargantua (Interstellar) — Real-Time Schwarzschild Geodesic Black Hole
+    if (bhIntensity > 0.005) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      const bhSize = state.blackHoleSize ?? 0.76;
+      // Camera slightly above the equatorial plane (~5.5 deg) so the dark upper sphere is clearly exposed!
+      const tiltAngle = 0.098 + (cam.sinP - 0.65) * 0.03;
+
+      gl.useProgram(blackHoleProg);
+      gl.uniform4f(
+        locs.blackHole.uCamTrig,
+        cam.cosY,
+        cam.sinY,
+        cam.cosP,
+        cam.sinP,
+      );
+      gl.uniform4f(
+        locs.blackHole.uProjInfo,
+        cam.camDist,
+        cam.F,
+        cam.width,
+        cam.height,
+      );
+      gl.uniform1f(locs.blackHole.uCy, cam.cy);
+      gl.uniform1f(locs.blackHole.uSize, bhSize);
+      gl.uniform1f(locs.blackHole.uTime, state.time);
+      gl.uniform1f(locs.blackHole.uIntensity, bhIntensity);
+      gl.uniform1f(locs.blackHole.uTiltAngle, tiltAngle);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.enableVertexAttribArray(locs.blackHole.aQuad);
+      gl.vertexAttribPointer(locs.blackHole.aQuad, 2, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disableVertexAttribArray(locs.blackHole.aQuad);
+    }
 
     gl.depthMask(true);
   };
@@ -1683,6 +1798,7 @@ export const createSolarWebGLRenderer = (
       pointsProg,
       nebulaProg,
       asteroidProg,
+      blackHoleProg,
     ].forEach((p) => gl.deleteProgram(p));
     [
       sphereVbo,
