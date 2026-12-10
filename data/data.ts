@@ -250,7 +250,6 @@ export const DATA = {
     {
       name: "BenefitLens",
       period: "2026",
-      featured: true,
       description:
         "An AI-powered document intelligence platform that transforms complex insurance and employee benefits documents into searchable, structured knowledge. It leverages LlamaParse, vector embeddings, and Retrieval-Augmented Generation (RAG) to enable accurate semantic search, intelligent document exploration, and AI-assisted question answering across enterprise benefit documents.",
       tech: [
@@ -277,6 +276,7 @@ export const DATA = {
       name: "LocalDrop",
       period: "December 2026 - Present",
       tag: "WebRTC P2P · Zero Server Storage",
+      featured: true,
       previewCommand: "WebRTC DataChannel · DTLS + AES-256-GCM",
       previewTagline: "Same Wi-Fi Radar · 6-Digit Remote Key · Swarm & OPFS",
       description:
