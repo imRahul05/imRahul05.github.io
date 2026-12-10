@@ -10,6 +10,9 @@ const SHORTLIST_MEDIA_BASE =
 const VELA_MEDIA_BASE =
   "https://cdn.jsdelivr.net/gh/imRahul05/imRahul05.github.io@011b5186f3b81b8954c2e20b4b5f0297f446ef51";
 
+const LOCALDROP_MEDIA_BASE =
+  "https://cdn.jsdelivr.net/gh/imRahul05/imRahul05.github.io@ddab952d5b9e76750bdea2a41d8c2d5ab083a7ef";
+
 export interface SiteVideo {
   /** Direct MP4 (H.264 + AAC) */
   src: string;
@@ -45,8 +48,20 @@ export const VELA_LAUNCH_VIDEO: SiteVideo = {
   height: 1080,
 };
 
+export const LOCALDROP_LAUNCH_VIDEO: SiteVideo = {
+  src: `${LOCALDROP_MEDIA_BASE}/localdrop-launch.mp4`,
+  poster: `${LOCALDROP_MEDIA_BASE}/localdrop-launch-thumbnail.png`,
+  title: "LocalDrop launch",
+  description:
+    "LocalDrop launch video, 43 seconds, with voiceover and ambient audio. Introduces private, zero-tracking P2P file sharing across laptop, iPhone, Android, and tablet: walks through same Wi-Fi auto-discovery on a live spatial radar, staging files and folders with Swarm mode and multi-GB OPFS streaming, 6-digit cross-network pairing keys with blurred tap-to-reveal previews and AES-256-GCM + DTLS encryption, plus Light and Dark mode, instant text sharing, and the Packet Catch mini-game.",
+  durationSeconds: 43,
+  width: 1920,
+  height: 1080,
+};
+
 /** Videos a blog post can embed with an empty ```video:<name>``` fence. */
 export const BLOG_VIDEOS: Record<string, SiteVideo> = {
   "shortlist-launch": SHORTLIST_LAUNCH_VIDEO,
   "vela-launch": VELA_LAUNCH_VIDEO,
+  "localdrop-launch": LOCALDROP_LAUNCH_VIDEO,
 };

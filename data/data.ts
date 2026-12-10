@@ -1,4 +1,8 @@
-import { SHORTLIST_LAUNCH_VIDEO, VELA_LAUNCH_VIDEO } from "./media";
+import {
+  LOCALDROP_LAUNCH_VIDEO,
+  SHORTLIST_LAUNCH_VIDEO,
+  VELA_LAUNCH_VIDEO,
+} from "./media";
 import {
   buildFallbackRelease,
   type ProjectReleaseConfig,
@@ -268,6 +272,36 @@ export const DATA = {
       image:
         "https://res.cloudinary.com/dw8r5ivmx/image/upload/v1782806846/Screenshot_2026-06-30_at_1.36.19_PM_fee2ax.png",
       video: "",
+    },
+    {
+      name: "LocalDrop",
+      period: "December 2026 - Present",
+      tag: "WebRTC P2P · Zero Server Storage",
+      previewCommand: "WebRTC DataChannel · DTLS + AES-256-GCM",
+      previewTagline: "Same Wi-Fi Radar · 6-Digit Remote Key · Swarm & OPFS",
+      description:
+        "Private, zero-tracking peer-to-peer file and text sharing web app for iPhone, Android, tablets, and laptops. Auto-discovers nearby devices on the same Wi-Fi via a live 2D spatial radar and pairs across different networks using 6-digit keys with adapter-based TURN fallback, multi-GB OPFS disk streaming, Swarm 1-to-many broadcast, blurred tap-to-reveal offer previews, Light/Dark mode, and a built-in Packet Catch mini-game.",
+      tech: [
+        "Next.js 16",
+        "TypeScript",
+        "WebRTC",
+        "WebSockets",
+        "Tailwind CSS",
+        "OPFS",
+        "Web Crypto",
+        "PWA",
+      ],
+      link: "https://giving-charisma-production-5638cd33.up.railway.app",
+      demoUrl: "https://giving-charisma-production-5638cd33.up.railway.app",
+      demoLabel: "Open App",
+      sourceUrl: "https://github.com/imRahul05/localdrop",
+      image: "/projects/localdrop.png",
+      video: LOCALDROP_LAUNCH_VIDEO.src,
+      videoPoster: LOCALDROP_LAUNCH_VIDEO.poster,
+      videoLabel: LOCALDROP_LAUNCH_VIDEO.description,
+      videoAspect:
+        LOCALDROP_LAUNCH_VIDEO.width / LOCALDROP_LAUNCH_VIDEO.height,
+      videoHoverPreview: true,
     },
     {
       name: "MarkDown Previewer",
