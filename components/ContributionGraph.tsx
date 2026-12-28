@@ -71,7 +71,6 @@ interface CellData {
   level: number;
   date: string;
   count: number;
-  label: string;
 }
 
 interface MonthHeader {
@@ -290,8 +289,6 @@ const GraphCells = memo(function GraphCells({ cells }: { cells: CellData[] }) {
             data-date={cell.date}
             data-count={cell.count}
             data-level={cell.level}
-            role="gridcell"
-            aria-label={cell.label}
           />
         ) : (
           <rect
@@ -387,8 +384,7 @@ export function ContributionGraph({
   }, [githubUsername]);
 
   // Single pass that walks the date window once. The Date cursor is mutated in
-  // place (one allocation instead of ~370), and the aria-label / formatted date
-  // are baked in here so render and hover never touch Intl.DateTimeFormat.
+  // place (one allocation instead of ~370).
   const cells = useMemo<CellData[]>(() => {
     const sourceData = remoteData ?? data;
     const contributionMap = new Map<string, ContributionData>();
@@ -419,7 +415,6 @@ export function ContributionGraph({
             level,
             date: dateKey,
             count,
-            label: `${formatDate(dateKey)}: ${getContributionText(count)}`,
           };
         } else {
           result[index] = {
@@ -429,7 +424,6 @@ export function ContributionGraph({
             level: 0,
             date: EMPTY_DATE,
             count: 0,
-            label: "",
           };
         }
 
@@ -519,8 +513,7 @@ export function ContributionGraph({
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
           className="block overflow-visible"
-          role="grid"
-          aria-readonly="true"
+          role="img"
           aria-label={`Contribution activity for ${githubUsername}`}
         >
           {monthHeaders.map((header) => (

@@ -15,7 +15,20 @@ import {
   createSolarWebGLRenderer,
   getBodyPosition,
 } from "./solarScene";
-import type { BodyOverride, SolarCamera, Vec3 } from "./solarScene";
+import type {
+  BodyOverride,
+  InfallState,
+  SolarCamera,
+  Vec3,
+} from "./solarScene";
+import {
+  FALL_SECONDS,
+  diskNormal,
+  infallDelay,
+  infallDuration,
+  infallPosition,
+} from "./planetInfall";
+import { afterLoadIdle } from "@/lib/idle";
 
 /**
  * Realistic 3D Solar System Orrery:
@@ -98,7 +111,9 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
     const initialMobile = window.innerWidth < 768;
 
     const bodies = buildSolarBodies(DATA.skills);
+    const infallEnd = infallDuration(bodies);
     const glRenderer = createSolarWebGLRenderer(glCanvas, initialMobile);
+    orreryState.canCollapse = glRenderer !== null;
 
     let width = 0;
     let height = 0;
@@ -185,11 +200,13 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       colorA: RGB;
       colorB: RGB;
       shards: DebrisShard[];
+      supernova: boolean;
     }
 
     const displaced = new Map<string, DisplacedPlanet>();
     const destroyed = new Map<string, number>(); // name -> destroyedAt (seconds)
-    const swallowedByHole = new Set<string>();
+    /** Planets that have already sent their break-up tremor to the camera */
+    const brokenUp = new Set<string>();
     const explosions: CollisionExplosion[] = [];
     const bodyOverrides = new Map<string, BodyOverride>();
     let draggedPlanet: string | null = null;
@@ -202,6 +219,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
     let collapseStartTime: number | null = null;
     let supernovaFired = false;
     let darkModeTriggered = false;
+    let infallDone = false;
 
     const applyDarkModeFromBlackHole = () => {
       const root = document.documentElement;
@@ -223,7 +241,8 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
           collapseStartTime = currentTimeSec;
           supernovaFired = false;
           darkModeTriggered = false;
-          swallowedByHole.clear();
+          brokenUp.clear();
+          glRenderer?.prepareCollapse();
           displaced.clear();
           draggedPlanet = null;
           notifyCollapseMode("collapsing");
@@ -232,7 +251,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         collapseStartTime = null;
         supernovaFired = false;
         darkModeTriggered = false;
-        swallowedByHole.clear();
+        brokenUp.clear();
         destroyed.clear();
         displaced.clear();
         draggedPlanet = null;
@@ -314,7 +333,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       colA: RGB,
       colB: RGB,
       t: number,
-      countCollision = true,
+      supernova = false,
     ) => {
       const shards: DebrisShard[] = [];
       const shardCount =
@@ -338,7 +357,10 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
           size: (0.8 + Math.pow(Math.random(), 1.8) * 3.8) * Math.sqrt(scale),
           color: Math.random() > 0.5 ? colA : colB,
           heat: isHot ? 0.75 + Math.random() * 0.25 : 0.2 + Math.random() * 0.3,
-          maxLife: 2.2 + Math.random() * 2.4,
+          // The supernova's sparks burn out before the hole is fully visible
+          maxLife: supernova
+            ? 0.5 + Math.random() * 0.75
+            : 2.2 + Math.random() * 2.4,
         });
       }
       explosions.push({
@@ -349,9 +371,10 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         colorA: colA,
         colorB: colB,
         shards,
+        supernova,
       });
       cameraShake = Math.min(1.2, cameraShake + 0.85 * scale);
-      if (countCollision) {
+      if (!supernova) {
         notifyOrreryCollision();
       }
     };
@@ -848,7 +871,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
               [255, 240, 200],
               [175, 215, 255],
               t,
-              false,
+              true,
             );
           }
         } else {
@@ -879,67 +902,45 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         }
       }
 
-      // Build WebGL body override map for dragged / destroyed / reforming / spiraling planets
+      const cam = setCamera(t);
+
+      // Build WebGL body override map for dragged / destroyed / reforming / infalling planets
       bodyOverrides.clear();
-      const collapseAgeAfterBh =
-        collapseStartTime !== null ? t - collapseStartTime - 3.1 : -1;
+      // From the supernova flash on, the planets belong to the tidal programs
+      let infall: InfallState | undefined;
+      if (collapseStartTime !== null && t - collapseStartTime >= 2.92) {
+        const bornAt = collapseStartTime + 3.1;
+        const age = t - bornAt;
+        infall = { age, bornAt, shockRadius: (age + 0.18) * 2.6 };
+      }
+      const infallOver = infall !== undefined && infall.age > infallEnd;
+      infallDone = infallOver;
+      const diskN = infall && !infallOver ? diskNormal(cam) : null;
 
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
 
-        // During Gargantua accretion, spiral every planet inward & devour it!
-        if (collapseAgeAfterBh > 0) {
-          if (swallowedByHole.has(b.name)) {
-            bodyOverrides.set(b.name, { pos: [0, 0, 0], scale: 0 });
-            continue;
+        if (infall) {
+          // The GPU places the planet; JS follows it for the label, moon and ring
+          const delay = infallDelay(b);
+          const age = infall.age - delay;
+          const gone = !diskN || age >= FALL_SECONDS;
+          bodyOverrides.set(b.name, {
+            pos: diskN
+              ? infallPosition(
+                  b,
+                  b.phase + (infall.bornAt + delay) * b.speed,
+                  age,
+                  diskN,
+                )
+              : [0, 0, 0],
+            scale: gone ? 0 : 1,
+          });
+          if (age > FALL_SECONDS * 0.6 && !brokenUp.has(b.name)) {
+            brokenUp.add(b.name);
+            cameraShake = Math.max(cameraShake, 2.4 * b.size);
           }
-          // Inner planets spiral in first, outer giants follow
-          const startDelay = (b.orbit - 0.62) * 2.15;
-          const pullRaw = Math.max(
-            0,
-            Math.min(1, (collapseAgeAfterBh - startDelay) / 2.25),
-          );
-          if (pullRaw > 0) {
-            const pull = pullRaw * pullRaw;
-            const baseAngle = b.phase + t * b.speed;
-            const spiralAngle = baseAngle + pull * 10.5;
-            const r = Math.max(0.05, b.orbit * (1 - pull * 0.94));
-            const cosI = Math.cos(b.inclination);
-            const sinI = Math.sin(b.inclination);
-            const cosO = Math.cos(b.ascendingNode);
-            const sinO = Math.sin(b.ascendingNode);
-            const lx = Math.cos(spiralAngle) * r;
-            const lz = Math.sin(spiralAngle) * r;
-            const y1 = -lz * sinI * (1 - pull * 0.85);
-            const z1 = lz * cosI;
-            const pos: Vec3 = [
-              lx * cosO - z1 * sinO,
-              y1,
-              lx * sinO + z1 * cosO,
-            ];
-
-            if (pullRaw >= 0.96) {
-              swallowedByHole.add(b.name);
-              spawnExplosion(
-                pos,
-                0.78,
-                [
-                  Math.round(b.colorB[0] * 255),
-                  Math.round(b.colorB[1] * 255),
-                  Math.round(b.colorB[2] * 255),
-                ],
-                [255, 195, 95],
-                t,
-                false,
-              );
-              bodyOverrides.set(b.name, { pos: [0, 0, 0], scale: 0 });
-              continue;
-            }
-
-            const spaghettifyScale = Math.max(0.12, 1 - pull * 0.72);
-            bodyOverrides.set(b.name, { pos, scale: spaghettifyScale });
-            continue;
-          }
+          continue;
         }
 
         const scale = getBodyScale(b.name, t);
@@ -951,8 +952,6 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
           });
         }
       }
-
-      const cam = setCamera(t);
 
       focusGlow += ((focused ? 1 : 0) - focusGlow) * 0.12;
 
@@ -969,6 +968,7 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
           blackHoleSize,
           asteroidPull,
           bodyOverrides: bodyOverrides.size > 0 ? bodyOverrides : undefined,
+          infall,
         });
       }
 
@@ -1036,9 +1036,14 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
         }
 
         // ---- Planet focus reticles & CAD labels -------------------------
+        // Drawing annotations fade out as the planets start to fall
+        const labelFade = infall
+          ? Math.max(0, 1 - (infall.age + 0.18) / 0.55)
+          : 1;
         bodies.forEach((b) => {
           const override = bodyOverrides.get(b.name);
-          const scale = override ? override.scale : getBodyScale(b.name, t);
+          const scale =
+            (override ? override.scale : getBodyScale(b.name, t)) * labelFade;
           if (scale < 0.15) {
             return;
           }
@@ -1284,13 +1289,22 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
                 ctx.lineTo(sp[0], sp[1]);
               }
             }
-            ctx.strokeStyle = `rgba(255, 195, 92, ${(ringAlpha * 0.9).toFixed(3)})`;
-            ctx.lineWidth = Math.max(1, (1 - u) * 4.5);
-            ctx.stroke();
+            if (exp.supernova) {
+              // A blast front: many faint widening strokes read as one soft shell
+              for (let k = 0; k < 12; k++) {
+                ctx.strokeStyle = `rgba(255, ${190 - k * 9}, ${120 - k * 8}, ${(ringAlpha * 0.045).toFixed(3)})`;
+                ctx.lineWidth = 5 + k * k * 1.3 * (0.6 + u);
+                ctx.stroke();
+              }
+            } else {
+              ctx.strokeStyle = `rgba(255, 195, 92, ${(ringAlpha * 0.9).toFixed(3)})`;
+              ctx.lineWidth = Math.max(1, (1 - u) * 4.5);
+              ctx.stroke();
 
-            ctx.strokeStyle = `rgba(255, 110, 32, ${(ringAlpha * 0.55).toFixed(3)})`;
-            ctx.lineWidth = Math.max(1.5, (1 - u) * 11);
-            ctx.stroke();
+              ctx.strokeStyle = `rgba(255, 110, 32, ${(ringAlpha * 0.55).toFixed(3)})`;
+              ctx.lineWidth = Math.max(1.5, (1 - u) * 11);
+              ctx.stroke();
+            }
           }
 
           // 3) 3D molten ejecta & shattered planetary crust fragments
@@ -1330,6 +1344,22 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
               255,
               Math.round(sh.color[2] * (1 - cool) + 45 * cool * cool),
             );
+
+            if (exp.supernova) {
+              // Plasma thrown out by the blast: tapering streaks, not dots
+              const tail = project(
+                sh.pos[0] - sh.vel[0] * 0.09,
+                sh.pos[1] - sh.vel[1] * 0.09,
+                sh.pos[2] - sh.vel[2] * 0.09,
+              );
+              ctx.strokeStyle = `rgba(${rCol},${gCol},${bCol},${(alpha * 0.8).toFixed(3)})`;
+              ctx.lineWidth = Math.max(0.6, sh.size * 0.34 * (1 - lifeFrac));
+              ctx.beginPath();
+              ctx.moveTo(sp[0], sp[1]);
+              ctx.lineTo(tail[0], tail[1]);
+              ctx.stroke();
+              continue;
+            }
 
             const rad = Math.max(1, sh.size * (1 - lifeFrac * 0.45));
             ctx.fillStyle = `rgba(${rCol},${gCol},${bCol},${alpha.toFixed(3)})`;
@@ -1438,11 +1468,18 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       const mobileNow = width < 768;
       // Behind the mobile sheet, 20fps is visually smooth and cuts GPU/battery load;
       // in Solar View or desktop, match the detected quality tier's target cadence.
+      const tierFps = glRenderer?.profile.targetFps ?? (mobileNow ? 30 : 0);
+      // 120/144 Hz screens only get their full rate while someone is playing with
+      // the scene or watching the collapse. Behind the card, 60 is plenty.
+      const calm =
+        !interactiveRef.current && (collapseStartTime === null || infallDone);
       const targetFps =
         mobileNow && !interactiveRef.current
           ? 20
-          : (glRenderer?.profile.targetFps ?? (mobileNow ? 30 : 0));
-      const minFrameMs = targetFps > 0 ? 1000 / targetFps - 2 : 0;
+          : tierFps === 0 && calm
+            ? 60
+            : tierFps;
+      const minFrameMs = targetFps > 0 ? (1000 / targetFps) * 0.8 : 0;
 
       if (now - lastDraw >= minFrameMs) {
         lastDraw = now;
@@ -1523,6 +1560,16 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
     window.addEventListener(ORRERY_COLLAPSE_EVENT, onCollapseCommand);
     document.addEventListener("visibilitychange", onVisibility);
 
+    // Warm up the collapse programs off the critical path
+    const cancelWarmUp = afterLoadIdle(
+      () => {
+        if (!reduceMotion) {
+          glRenderer?.prepareCollapse();
+        }
+      },
+      { delay: 1800 },
+    );
+
     document.fonts?.ready.then(() => requestDraw()).catch(() => undefined);
 
     if (reduceMotion) {
@@ -1535,6 +1582,8 @@ export const OrreryCanvas: React.FC<OrreryCanvasProps> = ({
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
       }
+      cancelWarmUp();
+      orreryState.canCollapse = false;
       glRenderer?.dispose();
       stopThemeWatch();
       heightObserver.disconnect();

@@ -67,35 +67,29 @@
     <meta property="twitter:image" content="https://imrahul.me/og-card.png" />
 
     <!-- Favicon -->
-    <link
-      rel="icon"
-      type="image/jpeg"
-      href="https://i.ibb.co/NdrStmqP/rahul-profile.png"
-    />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <!-- Geist & Geist Mono Typography (ui-sdk.dev inspired) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- Non-render-blocking font CSS: preload, then apply once fetched.
-         display=swap already shows fallback text until Geist arrives. -->
+    <!-- Geist & Geist Mono are self-hosted (@font-face in styles/globals.css):
+         no third-party stylesheet, no extra connections, and the files start
+         downloading with the HTML. -->
     <link
       rel="preload"
-      as="style"
-      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap"
-      onload="
-        this.onload = null;
-        this.rel = 'stylesheet';
-      "
+      as="font"
+      type="font/woff2"
+      href="/fonts/geist-latin.woff2"
+      crossorigin
     />
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap"
-      />
-    </noscript>
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="/fonts/geist-mono-latin.woff2"
+      crossorigin
+    />
 
-    <!-- Project screenshots, the profile video and blog covers live here -->
-    <link rel="preconnect" href="https://res.cloudinary.com" />
+    <!-- Only needed once the page is idle (profile video, some screenshots) -->
+    <link rel="dns-prefetch" href="https://res.cloudinary.com" />
 
     <script>
       (function () {

@@ -30,16 +30,10 @@ export const ProjectItem: React.FC<ProjectItemProps> = ({
 
   return (
     <div
-      className="cad-card group p-4"
+      className="cad-card group cursor-pointer p-4"
+      // Mouse shortcut only: keyboards and screen readers use the toggle button,
+      // because a button must not contain other links and buttons.
       onClick={toggleOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          toggleOpen();
-        }
-      }}
-      role="button"
-      tabIndex={0}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         {/* Left: Title, tag, period */}
@@ -106,7 +100,8 @@ export const ProjectItem: React.FC<ProjectItemProps> = ({
               toggleOpen();
             }}
             className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-border-light hover:text-foreground"
-            aria-label={isOpen ? "Collapse details" : "Expand details"}
+            aria-expanded={isOpen}
+            aria-label={`${isOpen ? "Collapse" : "Expand"} ${name} details`}
           >
             <ChevronDown
               size={14}

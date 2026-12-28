@@ -64,7 +64,8 @@ async function generate() {
       fs.mkdirSync(blogDir, { recursive: true });
     }
 
-    let html = template;
+    // The home page's own chunks are not needed on a blog post
+    let html = template.replace(/\s*<link[^>]*data-home-route[^>]*>/g, "");
 
     // Update title
     html = html.replace(

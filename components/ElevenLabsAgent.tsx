@@ -1,33 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { X, Phone } from "lucide-react";
-import { afterLoadIdle } from "../lib/idle";
 
 export function ElevenLabsAgent() {
-  const [dismissed, setDismissed] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return window.matchMedia("(max-width: 768px)").matches;
-  });
+  // The widget is 1.7 MB of script (about 510 KB compressed), so it is only
+  // fetched for visitors who ask for it. Everyone else just gets the button.
+  const [dismissed, setDismissed] = useState(true);
 
   useEffect(() => {
     if (dismissed) return;
 
-    // Third-party widget: fetch it only after the page has loaded and gone
-    // idle, so it never delays first paint or the first interactions.
-    let script: HTMLScriptElement | null = null;
-    const cancel = afterLoadIdle(
-      () => {
-        script = document.createElement("script");
-        script.src = "https://unpkg.com/@elevenlabs/convai-widget-embed";
-        script.async = true;
-        document.body.appendChild(script);
-      },
-      { delay: 2000 },
-    );
+    const script = document.createElement("script");
+    script.src = "https://unpkg.com/@elevenlabs/convai-widget-embed";
+    script.async = true;
+    document.body.appendChild(script);
 
-    return () => {
-      cancel();
-      script?.remove();
-    };
+    return () => script.remove();
   }, [dismissed]);
 
   if (dismissed) {
@@ -36,9 +23,15 @@ export function ElevenLabsAgent() {
         type="button"
         onClick={() => setDismissed(false)}
         aria-label="Talk to AI"
-        className="liquid-glass liquid-rim fixed right-4 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+76px)] z-[10000] flex h-12 w-12 cursor-pointer items-center justify-center rounded-full border-0 p-0 text-foreground sm:right-5 sm:bottom-5"
+        className="liquid-glass liquid-rim fixed right-4 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+76px)] z-[10000] flex h-12 min-w-12 cursor-pointer items-center justify-center gap-2 rounded-full border-0 p-0 text-foreground sm:right-5 sm:bottom-5 lg:px-4"
       >
         <Phone size={20} />
+        <span
+          aria-hidden="true"
+          className="hidden text-sm font-medium lg:inline"
+        >
+          Wanna call?
+        </span>
       </button>
     );
   }

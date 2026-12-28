@@ -201,6 +201,7 @@ export const FloatingDock: React.FC = () => {
 
     const canPlayGargantua =
       location.pathname === "/" &&
+      orreryState.canCollapse &&
       window.matchMedia("(min-width: 768px)").matches &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 

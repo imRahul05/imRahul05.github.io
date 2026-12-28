@@ -12,6 +12,8 @@ export const orreryState = {
   focused: null as string | null,
   collisions: 0,
   collapseMode: "normal" as SolarCollapseMode,
+  /** False while only the 2D fallback is drawn (it has no black hole) */
+  canCollapse: false,
 };
 
 export const ORRERY_FOCUS_EVENT = "orrery:focus";

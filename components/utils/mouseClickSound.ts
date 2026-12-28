@@ -4,7 +4,7 @@
  * via the native Web Audio API for zero latency and zero external network requests.
  */
 
-import { MOUSE_CLICK_BASE64 } from "./mouseClickAudioData";
+import { afterLoadIdle } from "@/lib/idle";
 
 interface WindowWithWebkitAudio extends Window {
   webkitAudioContext?: typeof AudioContext;
@@ -16,6 +16,13 @@ export interface MouseClickSoundConfig {
    */
   volume?: number;
 }
+
+// ~10 KB of audio: fetched once the page is idle, not as part of first load.
+let clickData: string | null = null;
+const loadClickData = () =>
+  import("./mouseClickAudioData").then((m) => {
+    clickData = m.MOUSE_CLICK_BASE64;
+  });
 
 let sharedAudioContext: AudioContext | null = null;
 let cachedClickBuffer: AudioBuffer | null = null;
@@ -66,10 +73,16 @@ function ensureAudioBufferDecoded(ctx: AudioContext): void {
   if (cachedClickBuffer || isDecoding) {
     return;
   }
+  if (!clickData) {
+    void loadClickData()
+      .then(() => ensureAudioBufferDecoded(ctx))
+      .catch(() => undefined);
+    return;
+  }
 
   isDecoding = true;
   try {
-    const arrayBuffer = base64ToArrayBuffer(MOUSE_CLICK_BASE64);
+    const arrayBuffer = base64ToArrayBuffer(clickData);
     void ctx
       .decodeAudioData(arrayBuffer)
       .then((decodedBuffer: AudioBuffer) => {
@@ -88,9 +101,12 @@ function ensureAudioBufferDecoded(ctx: AudioContext): void {
  * Plays via HTMLAudioElement as a lightweight fallback.
  */
 function playFallback(volume: number): void {
+  if (!clickData) {
+    return;
+  }
   try {
     if (!fallbackAudio) {
-      fallbackAudio = new Audio(`data:audio/wav;base64,${MOUSE_CLICK_BASE64}`);
+      fallbackAudio = new Audio(`data:audio/wav;base64,${clickData}`);
     }
     fallbackAudio.currentTime = 0;
     fallbackAudio.volume = volume;
@@ -140,6 +156,9 @@ export function playMouseClickSound(config?: MouseClickSoundConfig): void {
 // startup: browsers only allow an AudioContext to start after a user
 // gesture anyway, and this keeps decoding off the page-load path.
 if (typeof window !== "undefined") {
+  afterLoadIdle(() => void loadClickData().catch(() => undefined), {
+    delay: 1000,
+  });
   const prepare = () => {
     window.removeEventListener("pointerdown", prepare, true);
     window.removeEventListener("keydown", prepare, true);

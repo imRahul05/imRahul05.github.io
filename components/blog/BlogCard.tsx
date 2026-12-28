@@ -26,13 +26,6 @@ export const BlogCard: React.FC<BlogCardProps> = ({ blog, onReadMore }) => {
     onReadMore(blog.slug);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      onReadMore(blog.slug);
-    }
-  };
-
   const handleButtonClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     onReadMore(blog.slug);
@@ -42,10 +35,6 @@ export const BlogCard: React.FC<BlogCardProps> = ({ blog, onReadMore }) => {
     <article
       className="cad-card group relative flex h-full cursor-pointer flex-col overflow-hidden"
       onClick={handleCardClick}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
-      aria-label={`Read blog post: ${blog.title}`}
     >
       {blog.image && (
         <div className="relative m-3 mb-0 aspect-16/9 w-[calc(100%-1.5rem)] shrink-0 overflow-hidden rounded-lg bg-border-light">
@@ -77,9 +66,9 @@ export const BlogCard: React.FC<BlogCardProps> = ({ blog, onReadMore }) => {
           </span>
         </div>
 
-        <h3 className="mb-2 text-base font-bold leading-snug tracking-tight text-foreground">
+        <h2 className="mb-2 text-base font-bold leading-snug tracking-tight text-foreground">
           {blog.title}
-        </h3>
+        </h2>
 
         <p className="mb-4 line-clamp-3 text-[0.875rem] leading-[1.7] text-secondary-foreground">
           {blog.excerpt}
