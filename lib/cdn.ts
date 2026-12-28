@@ -22,6 +22,20 @@ const transform = (url: string | undefined, params: string) => {
 export const cdnImage = (url: string | undefined, width: number) =>
   transform(url, `f_auto,q_auto,c_limit,w_${Math.round(width * 2)}`);
 
+/**
+ * `srcset` for project screenshots, so a card never downloads more pixels than
+ * it shows. Files in public/projects have a 640px copy next to the full one.
+ */
+export const imageSrcSet = (url: string | undefined): string | undefined => {
+  if (!url) return undefined;
+  const local = url.match(/^(\/projects\/.+)\.webp$/);
+  if (local) return `${local[1]}-640.webp 640w, ${url} 1024w`;
+  if (!CLOUDINARY.test(url)) return undefined;
+  return [640, 1024]
+    .map((w) => `${transform(url, `f_auto,q_auto,c_limit,w_${w}`)} ${w}w`)
+    .join(", ");
+};
+
 /** Small video (e.g. an avatar): keep MP4 for universal autoplay support. */
 export const cdnVideo = (url: string | undefined, width: number) =>
   transform(url, `q_auto,c_limit,w_${Math.round(width * 2)}`);

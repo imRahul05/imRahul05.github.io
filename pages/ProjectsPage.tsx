@@ -80,7 +80,7 @@ export const ProjectsPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto min-h-screen max-w-4xl px-6 pt-14 pb-28 font-mono">
+    <main className="mx-auto min-h-screen max-w-4xl px-6 pt-14 pb-28 font-mono">
       {/* Header */}
       <header className="mb-8 flex flex-col gap-4 border-b border-border pb-6">
         <button
@@ -181,7 +181,11 @@ export const ProjectsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {showcaseProjects.map((project) => (
-              <ProjectCard key={project.name} {...project} />
+              <ProjectCard
+                key={project.name}
+                {...project}
+                imageSizes="(min-width: 768px) 424px, calc(100vw - 3rem)"
+              />
             ))}
           </div>
         </section>
@@ -207,7 +211,7 @@ export const ProjectsPage: React.FC = () => {
           </div>
         </section>
       )}
-    </div>
+    </main>
   );
 };
 

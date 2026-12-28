@@ -1,21 +1,20 @@
-import React, { useState, useRef, useCallback, useEffect } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   Play,
-  X,
   ExternalLink,
   Terminal,
   BookOpen,
   AppWindow,
 } from "lucide-react";
 import { GithubIcon } from "@/components/BrandIcons";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -24,7 +23,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { cdnImage } from "@/lib/cdn";
+import { cdnImage, imageSrcSet } from "@/lib/cdn";
 import {
   useProjectRelease,
   type ProjectReleaseConfig,
@@ -52,7 +51,12 @@ interface ProjectCardProps {
   previewTagline?: string;
   release?: ProjectReleaseConfig;
   formatDescription?: (release: ProjectReleaseInfo) => string;
+  /** CSS width of the screenshot, for picking the right file */
+  imageSizes?: string;
 }
+
+// Dialog + player code is only fetched when a video is opened.
+const VideoDialog = lazy(() => import("./VideoDialog"));
 
 /** Hover previews only make sense with a real mouse and motion allowed. */
 const canHoverPreview = () =>
@@ -83,6 +87,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   previewTagline,
   release,
   formatDescription,
+  imageSizes = "(min-width: 640px) 320px, calc(100vw - 3rem)",
 }) => {
   const releaseInfo = useProjectRelease(release);
   const resolvedDescription =
@@ -92,7 +97,6 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [isImageLoaded, setIsImageLoaded] = useState(false);
   const [isTechExpanded, setIsTechExpanded] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
   // Muted inline preview: the source is attached on the first hover, so no
   // video bytes are fetched until the user points at the card.
   const previewRef = useRef<HTMLVideoElement>(null);
@@ -153,14 +157,6 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     [video, stopPreview],
   );
 
-  const handleOpenChange = useCallback((open: boolean) => {
-    setIsVideoModalOpen(open);
-    if (!open && videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.currentTime = 0;
-    }
-  }, []);
-
   return (
     <>
       <article className="cad-card group/card flex h-full flex-col overflow-hidden">
@@ -176,6 +172,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           {image ? (
             <img
               src={cdnImage(image, 480)}
+              srcSet={imageSrcSet(image)}
+              sizes={imageSizes}
               alt={name}
               loading="lazy"
               decoding="async"
@@ -421,41 +419,17 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         </div>
       </article>
 
-      {/* Fullscreen Video Modal using Base UI Dialog */}
-      {video && (
-        <Dialog open={isVideoModalOpen} onOpenChange={handleOpenChange}>
-          <DialogContent
-            showCloseButton={false}
-            className={cn(
-              "fixed top-1/2 left-1/2 z-[1000] max-h-[90vh] w-[90vw] max-w-5xl -translate-x-1/2 -translate-y-1/2 gap-0 border-0 bg-transparent p-0 shadow-none ring-0 outline-none sm:max-w-5xl",
-              // Square video: size the dialog to the video, not the screen
-              videoAspect === 1 &&
-                "max-w-[min(90vw,80vh)] sm:max-w-[min(90vw,80vh)]",
-            )}
-          >
-            <DialogHeader className="sr-only">
-              <DialogTitle>{name} video player</DialogTitle>
-            </DialogHeader>
-            <DialogClose
-              className="absolute -top-10 right-0 z-10 flex cursor-pointer items-center justify-center border-0 bg-transparent p-2 text-white outline-none transition-opacity duration-200 hover:opacity-70"
-              aria-label="Close video"
-            >
-              <X size={24} />
-            </DialogClose>
-            <video
-              ref={videoRef}
-              src={video}
-              poster={videoPoster}
-              aria-label={videoLabel ?? `${name} video`}
-              controls
-              autoPlay
-              playsInline
-              className="max-h-[85vh] w-full rounded-lg bg-black"
-            >
-              Your browser does not support the video tag.
-            </video>
-          </DialogContent>
-        </Dialog>
+      {video && isVideoModalOpen && (
+        <Suspense fallback={null}>
+          <VideoDialog
+            name={name}
+            src={video}
+            poster={videoPoster}
+            label={videoLabel}
+            square={videoAspect === 1}
+            onOpenChange={setIsVideoModalOpen}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -165,10 +165,10 @@ export const HomePage: React.FC = () => {
         setShowSolarNudge(false);
         setIsCollapseCurtain(true);
       } else if (mode === "blackhole") {
-        // After Gargantua emerges & devours the system, smoothly bring the Dark Mode card back
+        // Bring the card back once the last planet has been torn apart, not over it
         revealTimer = window.setTimeout(() => {
           setIsCollapseCurtain(false);
-        }, 1600);
+        }, 2700);
       } else {
         setIsCollapseCurtain(false);
       }
@@ -484,7 +484,7 @@ export const HomePage: React.FC = () => {
         </div>
       )}
 
-      <div
+      <main
         className={cn(
           "blueprint-sheet relative z-[1] mx-auto min-h-screen max-w-[44rem] px-6 py-16 transition-[opacity,transform] duration-500 ease-out sm:my-10 sm:px-10 lg:max-w-[48rem] lg:px-14",
           isSheetHidden
@@ -518,7 +518,10 @@ export const HomePage: React.FC = () => {
         >
           <div>
             <div className="w-fit">
-              <h1 className="font-sans text-[2.1rem] sm:text-[2.6rem] font-semibold mb-1 tracking-[-0.045em] leading-[1.05] transition-[font-size,margin-bottom] duration-300 ease-out group-[.is-scrolled]:text-[1.15rem] group-[.is-scrolled]:mb-[0.1rem]">
+              <h1
+                aria-label={DATA.personal.name}
+                className="font-sans text-[2.1rem] sm:text-[2.6rem] font-semibold mb-1 tracking-[-0.045em] leading-[1.05] transition-[font-size,margin-bottom] duration-300 ease-out group-[.is-scrolled]:text-[1.15rem] group-[.is-scrolled]:mb-[0.1rem]"
+              >
                 <ScrambleText text={DATA.personal.name} />
               </h1>
               <DimensionLine className="mb-2.5 group-[.is-scrolled]:hidden" />
@@ -789,7 +792,7 @@ export const HomePage: React.FC = () => {
             orrery.
           </p>
         </footer>
-      </div>
+      </main>
     </div>
   );
 };

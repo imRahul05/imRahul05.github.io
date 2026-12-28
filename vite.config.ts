@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
@@ -9,6 +9,48 @@ import { llmFriendly } from "./scripts/vite-plugin-llm";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+/**
+ * The home route is a lazy chunk, so the browser only discovered it after
+ * main.js had downloaded and run. Naming it (and what it imports) in the HTML
+ * lets everything the first screen needs download in one go.
+ * scripts/generate-static.js drops these tags from the blog pages.
+ */
+const preloadHomeRoute = (): Plugin => ({
+  name: "preload-home-route",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler(html, { bundle }) {
+      const chunks = Object.values(bundle ?? {}).filter(
+        (c) => c.type === "chunk",
+      );
+      const home = chunks.find((c) =>
+        c.facadeModuleId?.replace(/\\/g, "/").endsWith("/pages/HomePage.tsx"),
+      );
+      if (!home) return;
+      const files = new Set<string>();
+      const add = (fileName: string) => {
+        if (files.has(fileName)) return;
+        files.add(fileName);
+        chunks.find((c) => c.fileName === fileName)?.imports.forEach(add);
+      };
+      add(home.fileName);
+      return [...files]
+        .filter((f) => !html.includes(f))
+        .map((f) => ({
+          tag: "link",
+          attrs: {
+            rel: "modulepreload",
+            crossorigin: true,
+            href: `/${f}`,
+            "data-home-route": true,
+          },
+          injectTo: "head" as const,
+        }));
+    },
+  },
+});
+
 export default defineConfig({
   base: "/",
   server: {
@@ -16,7 +58,7 @@ export default defineConfig({
     host: "0.0.0.0",
   },
 
-  plugins: [react(), tailwindcss(), llmFriendly()],
+  plugins: [react(), tailwindcss(), llmFriendly(), preloadHomeRoute()],
 
   resolve: {
     alias: {

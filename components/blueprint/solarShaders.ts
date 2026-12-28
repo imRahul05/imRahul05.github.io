@@ -4,6 +4,8 @@
  * and older laptops stay fluid while high-end desktops get full detail.
  */
 
+import { createDebrisShaders, INFALL_GLSL } from "./planetInfall";
+
 export type QualityTier = "low" | "medium" | "high";
 
 export interface SolarShaderSources {
@@ -23,6 +25,11 @@ export interface SolarShaderSources {
   asteroidFrag: string;
   blackHoleVert: string;
   blackHoleFrag: string;
+  /** Planet body while it is being pulled apart (stretched, cracked, eroded) */
+  infallVert: string;
+  infallFrag: string;
+  debrisVert: string;
+  debrisFrag: string;
 }
 
 const SIMPLEX_NOISE_3D = /* glsl */ `
@@ -153,8 +160,13 @@ vec3 worldToCamDir(vec3 d) {
 `;
 
 export const createSolarShaders = (tier: QualityTier): SolarShaderSources => {
-  // mediump runs at ~2x ALU throughput on mobile & integrated GPUs
-  const fragPrec = tier === "high" ? "highp" : "mediump";
+  // Always highp. Vertex shaders default to highp, and a uniform shared by both
+  // stages (uTime, uCamTrig, uPlanetCenter...) must have one precision or the
+  // program fails to link, which silently dropped every "low" and "medium"
+  // device to the flat 2D fallback. The simplex noise also overflows 16-bit
+  // mediump floats. Those tiers save their GPU time through fewer noise
+  // octaves, fewer particles, a lower DPR and an fps cap instead.
+  const fragPrec = "highp";
   const isHigh = tier === "high";
   const isLow = tier === "low";
 
@@ -352,7 +364,7 @@ void main() {
   const fbmMain = isHigh ? "fbm3" : "fbm2";
   const fbmSub = isLow ? "snoise" : "fbm2";
 
-  const planetFrag = /* glsl */ `
+  const createPlanetFrag = (infall: boolean) => /* glsl */ `
 precision ${fragPrec} float;
 ${SIMPLEX_NOISE_3D}
 ${CAMERA_PROJECTION_GLSL}
@@ -367,7 +379,48 @@ uniform vec3 uColorC;
 uniform vec3 uAtmoColor;
 uniform float uAtmoStrength;
 uniform float uFocused;
+${
+  infall
+    ? /* glsl */ `
+uniform float uHeat;    // 0..1 tidal heating: crust chars, cracks and glows
+uniform float uBroken;  // 0 = whole crust, 1 = nothing left
+uniform float uShock;   // supernova light washing over the day side
+varying float vAxial;   // -1..1 along the direction of travel
 
+vec3 hash33(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// Crust plates: x = distance to the nearest plate boundary, y = plate id
+vec2 crustPlates(vec3 x) {
+  vec3 ip = floor(x);
+  vec3 fp = x - ip;
+  float f1 = 9.0;
+  float f2 = 9.0;
+  float id = 0.0;
+  for (int k = -1; k <= 1; k++) {
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec3 cell = vec3(float(i), float(j), float(k));
+        vec3 h = hash33(ip + cell + 40.0);
+        float d = length(cell + h * 0.86 + 0.07 - fp);
+        if (d < f1) {
+          f2 = f1;
+          f1 = d;
+          id = fract(h.x * 7.31 + h.y * 3.17);
+        } else {
+          f2 = min(f2, d);
+        }
+      }
+    }
+  }
+  return vec2(f2 - f1, id);
+}
+`
+    : ""
+}
 varying vec3 vLocalPos;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
@@ -375,6 +428,20 @@ varying vec3 vCamPos;
 
 void main() {
   vec3 p = normalize(vLocalPos);
+${
+  infall
+    ? /* glsl */ `
+  // The crust splits into plates; the ones at the two stretched ends let go first
+  vec3 rough = p * 2.15 + uSeed * 1.9;
+  rough += 0.10 * sin(rough.yzx * 7.0) + 0.05 * sin(rough.zxy * 15.0);
+  vec2 plate = crustPlates(rough);
+  float seam = plate.x;
+  float hold = 0.18 + 0.72 * plate.y - 0.30 * vAxial * vAxial;
+  float gap = clamp((uBroken * 1.25 - hold) / 0.34, 0.0, 1.0) * 0.95;
+  if (seam < gap) discard;
+`
+    : ""
+}
   vec3 seedOffset = vec3(uSeed * 13.7, uSeed * 7.3, uSeed * 19.1);
   vec3 N = normalize(vWorldNormal);
 
@@ -485,10 +552,97 @@ void main() {
   float sunFacing = smoothstep(-0.25, 0.55, ndotl);
   lit += uAtmoColor * fresnel * uAtmoStrength * (0.22 + 0.95 * sunFacing);
   lit += uAtmoColor * fresnel * uFocused * 0.55;
+${
+  infall
+    ? /* glsl */ `
+  lit += vec3(0.85, 0.93, 1.0) * uShock * (0.25 + 0.75 * smoothstep(-0.1, 0.7, ndotl)) * (0.35 + 0.65 * fresnel + 0.4 * smoothstep(0.2, 1.0, ndotl));
 
+  vec3 ember = vec3(0.86, 0.17, 0.02);
+  vec3 magma = vec3(1.00, 0.52, 0.12);
+  vec3 white = vec3(1.00, 0.90, 0.66);
+
+  // Crust darkens as it bakes while molten rock shows through a crack network
+  float open = 0.05 + 0.17 * uHeat;
+  float crack = (1.0 - smoothstep(0.0, open, seam - gap)) * smoothstep(0.08, 0.45, uHeat);
+  lit *= mix(vec3(1.0), vec3(0.62, 0.45, 0.38), uHeat * 0.8);
+  lit += albedo * vec3(1.0, 0.72, 0.50) * 0.16 * uHeat;
+  lit += ember * uHeat * (0.14 + 0.34 * smoothstep(-0.2, 0.9, ndotl));
+  lit = mix(lit, mix(ember, magma, uHeat), crack);
+  lit = mix(lit, white, crack * smoothstep(0.55, 1.0, uHeat) * (1.0 - smoothstep(0.0, open * 0.45, seam - gap)));
+
+  // Freshly torn edges and the exposed interior are the hottest parts
+  float torn = (1.0 - smoothstep(0.0, 0.16, seam - gap)) * step(0.001, gap);
+  lit = mix(lit, mix(magma, white, torn), torn);
+  if (dot(Ncam, Vcam) < -0.22) {
+    lit = mix(ember, magma, smoothstep(0.0, 0.5, seam)) * 0.95;
+  }
+`
+    : ""
+}
   gl_FragColor = vec4(lit, 1.0);
 }
 `;
+  const planetFrag = createPlanetFrag(false);
+
+  // Same planet, but every vertex is placed along the decaying orbit itself, so
+  // the body bends around the hole as it is drawn out instead of just scaling.
+  const infallVert = /* glsl */ `
+precision highp float;
+attribute vec3 aPos;
+${CAMERA_PROJECTION_GLSL}
+${INFALL_GLSL}
+uniform float uRadius;
+uniform float uSpin;
+uniform float uTilt;
+uniform vec2 uShape;    // (stretch along the path, thickness across it)
+
+varying vec3 vLocalPos;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vCamPos;
+varying float vAxial;
+
+void main() {
+  float cs = cos(uSpin);
+  float sn = sin(uSpin);
+  vec3 spun = vec3(aPos.x * cs - aPos.z * sn, aPos.y, aPos.x * sn + aPos.z * cs);
+  float ct = cos(uTilt);
+  float st = sin(uTilt);
+  vec3 tilted = vec3(spun.x * ct - spun.y * st, spun.x * st + spun.y * ct, spun.z);
+
+  float age = uOrbit.w;
+  vec3 c0 = infallPos(age);
+  vec3 v0 = (infallPos(age + 0.01) - infallPos(age - 0.01)) / 0.02;
+  float speed = max(length(v0), 1e-4);
+  vec3 fwd = v0 / speed;
+  vec3 up = normalize(cross(c0, fwd));
+  vec3 side = cross(fwd, up);
+
+  float ax = dot(tilted, fwd);
+  float sd = dot(tilted, side);
+  float hh = dot(tilted, up);
+
+  // Slide the slice along the path, then rebuild the cross-section there
+  float reach = ax * uRadius * uShape.x;
+  float shift = clamp(reach / speed, -0.42, 0.42);
+  vec3 c = infallPos(age + shift);
+  vec3 dir = normalize(infallPos(age + shift + 0.01) - infallPos(age + shift - 0.01));
+  vec3 across = normalize(cross(dir, up));
+  float elongated = clamp((uShape.x - 1.0) / 3.0, 0.0, 1.0);
+  float girth = uShape.y * (1.0 - 0.45 * elongated * ax * ax);
+
+  vLocalPos = aPos;
+  vAxial = ax;
+  vWorldNormal = normalize(dir * ax / uShape.x + (across * sd + up * hh) / uShape.y);
+  // Any reach the time shift could not cover (slow, distant orbits) stays linear
+  vec3 rest = dir * (reach - shift * speed);
+  vWorldPos = c + rest + (across * sd + up * hh) * uRadius * girth;
+  vCamPos = worldToCamera(vWorldPos);
+  gl_Position = cameraToClip(vCamPos);
+}
+`;
+  const infallFrag = createPlanetFrag(true);
+  const debris = createDebrisShaders(CAMERA_PROJECTION_GLSL);
 
   const ringVert = /* glsl */ `
 precision highp float;
@@ -522,6 +676,7 @@ uniform vec3 uRingColorA;
 uniform vec3 uRingColorB;
 uniform float uDark;
 uniform float uFocused;
+uniform float uFade;    // 1 normally, falls to 0 as tides strip the ring
 
 varying float vRingT;
 varying vec3 vWorldPos;
@@ -549,7 +704,7 @@ void main() {
   col *= (0.18 + 0.88 * shadow);
   col += vec3(0.35, 0.55, 0.95) * uFocused * 0.25;
 
-  float alpha = clamp(density * (uDark > 0.5 ? 0.76 : 0.62), 0.0, 0.9);
+  float alpha = clamp(density * (uDark > 0.5 ? 0.76 : 0.62), 0.0, 0.9) * uFade;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(col, alpha);
 }
@@ -693,7 +848,12 @@ void main() {
   float cy = cos(ay);
   float sy = sin(ay);
 
-  float rockScale = clamp(1.0 - uPull * 0.88, 0.0, 1.0);
+  // Each rock lets go at its own moment, so the belt shears into streams
+  // instead of turning like a rigid wheel
+  float late = fract(aSpinParams.z * 1.37 + aOrbitParams.y * 0.61);
+  float pull = clamp(uPull * 1.5 - 0.5 * late, 0.0, 1.0);
+
+  float rockScale = clamp(1.0 - pull * 0.88, 0.0, 1.0);
   vec3 lp = aLocalPos * rockScale;
   vec3 p1 = vec3(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
   vec3 p2 = vec3(p1.x, p1.y * cx - p1.z * sx, p1.y * sx + p1.z * cx);
@@ -702,11 +862,11 @@ void main() {
   vec3 n2 = vec3(n1.x, n1.y * cx - n1.z * sx, n1.y * sx + n1.z * cx);
 
   // Angular momentum conservation: asteroids whip faster as they spiral inward
-  float spiralSpin = uPull * uPull * 9.5;
+  float spiralSpin = 2.9 * (inversesqrt(1.0 - 0.94 * pull * pull) - 1.0);
   float angle = aOrbitParams.y + uTime * aOrbitParams.w + spiralSpin;
-  float r = max(0.06, aOrbitParams.x * (1.0 - uPull * 0.94));
+  float r = max(0.06, aOrbitParams.x * pow(1.0 - 0.985 * pull * pull, 0.62));
   float lx = cos(angle) * r;
-  float ly = aOrbitParams.z * (1.0 - uPull * 0.85);
+  float ly = aOrbitParams.z * (1.0 - pull * 0.85);
   float lz = sin(angle) * r;
 
   float cosI = uBeltPlane.x;
@@ -805,7 +965,8 @@ void main() {
 }
 `;
 
-  const bhSteps = isHigh ? 80 : isLow ? 48 : 64;
+  // Fewer steps cut the lensed arches off short, so only the low tier trims a little
+  const bhSteps = isLow ? 72 : 80;
   const blackHoleFrag = /* glsl */ `
 precision highp float;
 uniform float uTime;
@@ -1007,5 +1168,9 @@ void main() {
     asteroidFrag,
     blackHoleVert,
     blackHoleFrag,
+    infallVert,
+    infallFrag,
+    debrisVert: debris.vert,
+    debrisFrag: debris.frag,
   };
 };

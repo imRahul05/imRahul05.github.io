@@ -598,7 +598,7 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
 
   if (!blog) {
     return (
-      <div className="mx-auto min-h-screen max-w-3xl px-6 pt-14 pb-28 font-mono">
+      <main className="mx-auto min-h-screen max-w-3xl px-6 pt-14 pb-28 font-mono">
         <header className="mb-8 flex items-center justify-between">
           <button
             className="inline-flex cursor-pointer items-center gap-2 py-2 font-mono text-sm text-secondary-foreground transition-colors hover:text-foreground"
@@ -614,12 +614,12 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
             The blog post you're looking for doesn't exist.
           </p>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div
+    <main
       className={cn(
         "min-h-screen w-full transition-colors duration-200",
         readingTheme === "sepia" && "bg-[#f4ecd8] text-[#5b4636]",
@@ -942,6 +942,6 @@ export const BlogDetailPage: React.FC<BlogDetailPageProps> = ({
           </div>
         </article>
       </div>
-    </div>
+    </main>
   );
 };

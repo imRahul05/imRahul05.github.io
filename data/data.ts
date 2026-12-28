@@ -108,8 +108,7 @@ export const DATA = {
       period: "2022 — 2024",
       description:
         "Focus on Software Engineering and AI. Winner of Smart India Hackathon (SIH) 2023.",
-      image:
-        "https://upload.wikimedia.org/wikipedia/en/a/a0/Visvesvaraya_Technological_University_logo.png",
+      image: "/logos/vtu.webp",
       tags: [
         "Computer Application",
         "Software Development",
@@ -127,7 +126,7 @@ export const DATA = {
       period: "Sep 2025 - Present",
       description:
         "Working as a Full Stack Developer, focusing on building scalable web applications and integrating AI solutions to enhance user experience.",
-      image: "https://nuviltech.vercel.app/logo11.png",
+      image: "/logos/nuvi.webp",
     },
     {
       company: "Freelance / Personal Projects",
@@ -135,8 +134,7 @@ export const DATA = {
       period: "2024 — Present",
       description:
         "Developing production-grade full-stack applications. Built diverse tools ranging from AI-assisted dev environments to dynamic streaming platforms. Integrating modern APIs including OpenAI and TMDB.",
-      image:
-        "https://cdn.papershift.com/20220808070712/freelancing-work-and-its-statutory-laws-and-regulations-in-the-UK-explained-by-Papershift-min-910x500.jpeg",
+      image: "/logos/freelance.webp",
     },
   ],
   projects: [
@@ -295,12 +293,11 @@ export const DATA = {
       demoUrl: "https://localdrop.up.railway.app/",
       demoLabel: "Open App",
       sourceUrl: "https://github.com/imRahul05/localdrop",
-      image: "/projects/localdrop.png",
+      image: "/projects/localdrop.webp",
       video: LOCALDROP_LAUNCH_VIDEO.src,
       videoPoster: LOCALDROP_LAUNCH_VIDEO.poster,
       videoLabel: LOCALDROP_LAUNCH_VIDEO.description,
-      videoAspect:
-        LOCALDROP_LAUNCH_VIDEO.width / LOCALDROP_LAUNCH_VIDEO.height,
+      videoAspect: LOCALDROP_LAUNCH_VIDEO.width / LOCALDROP_LAUNCH_VIDEO.height,
       videoHoverPreview: true,
     },
     {

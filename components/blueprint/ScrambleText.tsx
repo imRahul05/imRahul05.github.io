@@ -4,7 +4,8 @@ const GLYPHS = "▖▘▝▗▚▞█░▒▓/\\|<>-_=+*#%01";
 
 /**
  * Decodes text on mount: characters resolve left → right out of CAD-ish glyph
- * noise. Screen readers always get the real text via aria-label.
+ * noise. Hidden from screen readers mid-scramble, so label the
+ * parent element with the real text.
  *
  * Frames write straight to the DOM node instead of React state, so the decode
  * never re-renders the (sticky) header it lives in.
@@ -45,10 +46,8 @@ export const ScrambleText: React.FC<{
   }, [text, duration]);
 
   return (
-    <span aria-label={text} className={className}>
-      <span ref={ref} aria-hidden="true">
-        {text}
-      </span>
+    <span ref={ref} aria-hidden="true" className={className}>
+      {text}
     </span>
   );
 };

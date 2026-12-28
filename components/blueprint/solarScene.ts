@@ -1,3 +1,10 @@
+import {
+  buildDebris,
+  DEBRIS_STRIDE,
+  diskNormal,
+  infallDelay,
+  infallStages,
+} from "./planetInfall";
 import { createSolarShaders } from "./solarShaders";
 import type { QualityTier } from "./solarShaders";
 
@@ -13,6 +20,7 @@ export interface QualityProfile {
   starCount: number;
   dustCount: number;
   asteroidCount: number;
+  debrisPerPlanet: number;
   subdivideAsteroids: boolean;
   enableNebula: boolean;
   antialias: boolean;
@@ -29,6 +37,7 @@ const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     starCount: 220,
     dustCount: 120,
     asteroidCount: 44,
+    debrisPerPlanet: 170,
     subdivideAsteroids: false,
     enableNebula: false,
     antialias: false,
@@ -43,6 +52,7 @@ const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     starCount: 420,
     dustCount: 260,
     asteroidCount: 92,
+    debrisPerPlanet: 440,
     subdivideAsteroids: false,
     enableNebula: true,
     antialias: true,
@@ -57,6 +67,7 @@ const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     starCount: 720,
     dustCount: 480,
     asteroidCount: 160,
+    debrisPerPlanet: 900,
     subdivideAsteroids: true,
     enableNebula: true,
     antialias: true,
@@ -70,7 +81,7 @@ interface NavigatorWithDeviceMemory extends Navigator {
 const detectQualityTier = (
   gl: WebGLRenderingContext,
   isMobile: boolean,
-): QualityTier => {
+): QualityTier | null => {
   const nav = navigator as NavigatorWithDeviceMemory;
   const cores = nav.hardwareConcurrency ?? 4;
   const memoryGb = nav.deviceMemory ?? 8;
@@ -89,6 +100,11 @@ const detectQualityTier = (
     /swiftshader|llvmpipe|software|mesa offscreen|microsoft basic/.test(
       gpuRenderer,
     );
+  // Ray-marching on the CPU would freeze the page: use the 2D drawing instead
+  if (isSoftwareGpu) {
+    return null;
+  }
+
   const isLowEndMobileGpu =
     /mali-4|mali-t|mali-g3|mali-g5|adreno \(tm\) [345]|adreno \(tm\) 6[012]|powervr|imgtec/.test(
       gpuRenderer,
@@ -97,7 +113,6 @@ const detectQualityTier = (
     /intel.*(hd graphics|uhd graphics [56]|iris 5|iris 6)/.test(gpuRenderer);
 
   if (
-    isSoftwareGpu ||
     isLowEndMobileGpu ||
     (isMobile && (cores <= 4 || memoryGb <= 4 || window.innerWidth <= 430)) ||
     (coarsePointer && memoryGb <= 4)
@@ -176,6 +191,15 @@ export interface BodyOverride {
   scale: number; // 0 when destroyed, 0..1 while reforming, 1 normal
 }
 
+export interface InfallState {
+  /** Seconds since the black hole was born (negative while it is forming) */
+  age: number;
+  /** Absolute time of the birth, so each orbit continues from where it was */
+  bornAt: number;
+  /** Radius the supernova's light front has reached, in world units */
+  shockRadius: number;
+}
+
 export interface SolarRenderState {
   time: number;
   isDark: boolean;
@@ -187,6 +211,7 @@ export interface SolarRenderState {
   blackHoleSize?: number; // world-space half-size of Gargantua billboard
   asteroidPull?: number; // 0 = normal belt, 0..1 = spiraling into Gargantua
   bodyOverrides?: Map<string, BodyOverride>;
+  infall?: InfallState; // set while Gargantua is tearing the planets apart
 }
 
 interface PlanetArchetype {
@@ -986,6 +1011,8 @@ const createProgram = (
 export interface SolarWebGLRenderer {
   profile: QualityProfile;
   resize: (width: number, height: number, dpr: number) => void;
+  /** Compile the programs only the collapse needs (safe to call repeatedly). */
+  prepareCollapse: () => void;
   render: (
     camera: SolarCamera,
     bodies: SolarBody[],
@@ -1048,6 +1075,7 @@ interface UniformLocations {
     uRingColorB: WebGLUniformLocation | null;
     uDark: WebGLUniformLocation | null;
     uFocused: WebGLUniformLocation | null;
+    uFade: WebGLUniformLocation | null;
   };
   points: {
     aPos: number;
@@ -1082,16 +1110,17 @@ interface UniformLocations {
     uPull: WebGLUniformLocation | null;
     uDark: WebGLUniformLocation | null;
   };
-  blackHole: {
-    aQuad: number;
-    uCamTrig: WebGLUniformLocation | null;
-    uProjInfo: WebGLUniformLocation | null;
-    uCy: WebGLUniformLocation | null;
-    uSize: WebGLUniformLocation | null;
-    uTime: WebGLUniformLocation | null;
-    uIntensity: WebGLUniformLocation | null;
-    uTiltAngle: WebGLUniformLocation | null;
-  };
+}
+
+/** Programs that only exist once a collapse is about to run. */
+interface CollapsePrograms {
+  blackHole: WebGLProgram;
+  infall: WebGLProgram;
+  debris: WebGLProgram;
+  loc: (program: WebGLProgram, uniform: string) => WebGLUniformLocation | null;
+  debrisVbo: WebGLBuffer | null;
+  debrisIbo: WebGLBuffer | null;
+  debrisIndexCount: number;
 }
 
 export const createSolarWebGLRenderer = (
@@ -1110,6 +1139,9 @@ export const createSolarWebGLRenderer = (
   }
 
   const tier = detectQualityTier(gl, isMobile);
+  if (!tier) {
+    return null;
+  }
   const profile = QUALITY_PROFILES[tier];
   const shaders = createSolarShaders(tier);
 
@@ -1124,11 +1156,6 @@ export const createSolarWebGLRenderer = (
     shaders.asteroidVert,
     shaders.asteroidFrag,
   );
-  const blackHoleProg = createProgram(
-    gl,
-    shaders.blackHoleVert,
-    shaders.blackHoleFrag,
-  );
 
   if (
     !sunProg ||
@@ -1137,8 +1164,7 @@ export const createSolarWebGLRenderer = (
     !ringProg ||
     !pointsProg ||
     !nebulaProg ||
-    !asteroidProg ||
-    !blackHoleProg
+    !asteroidProg
   ) {
     [
       sunProg,
@@ -1148,7 +1174,6 @@ export const createSolarWebGLRenderer = (
       pointsProg,
       nebulaProg,
       asteroidProg,
-      blackHoleProg,
     ].forEach((p) => {
       if (p) {
         gl.deleteProgram(p);
@@ -1211,6 +1236,7 @@ export const createSolarWebGLRenderer = (
       uRingColorB: gl.getUniformLocation(ringProg, "uRingColorB"),
       uDark: gl.getUniformLocation(ringProg, "uDark"),
       uFocused: gl.getUniformLocation(ringProg, "uFocused"),
+      uFade: gl.getUniformLocation(ringProg, "uFade"),
     },
     points: {
       aPos: gl.getAttribLocation(pointsProg, "aPos"),
@@ -1245,16 +1271,64 @@ export const createSolarWebGLRenderer = (
       uPull: gl.getUniformLocation(asteroidProg, "uPull"),
       uDark: gl.getUniformLocation(asteroidProg, "uDark"),
     },
-    blackHole: {
-      aQuad: gl.getAttribLocation(blackHoleProg, "aQuad"),
-      uCamTrig: gl.getUniformLocation(blackHoleProg, "uCamTrig"),
-      uProjInfo: gl.getUniformLocation(blackHoleProg, "uProjInfo"),
-      uCy: gl.getUniformLocation(blackHoleProg, "uCy"),
-      uSize: gl.getUniformLocation(blackHoleProg, "uSize"),
-      uTime: gl.getUniformLocation(blackHoleProg, "uTime"),
-      uIntensity: gl.getUniformLocation(blackHoleProg, "uIntensity"),
-      uTiltAngle: gl.getUniformLocation(blackHoleProg, "uTiltAngle"),
-    },
+  };
+
+  // The ray-marched black hole and the tidal break-up are only ever seen after
+  // a light -> dark switch, so they are not compiled during page load.
+  let collapse: CollapsePrograms | null = null;
+  let collapseTried = false;
+  const prepareCollapse = () => {
+    if (collapseTried) {
+      return;
+    }
+    collapseTried = true;
+    const blackHole = createProgram(
+      gl,
+      shaders.blackHoleVert,
+      shaders.blackHoleFrag,
+    );
+    const infall = createProgram(gl, shaders.infallVert, shaders.infallFrag);
+    const debris = createProgram(gl, shaders.debrisVert, shaders.debrisFrag);
+    if (!blackHole || !infall || !debris) {
+      [blackHole, infall, debris].forEach((p) => p && gl.deleteProgram(p));
+      return;
+    }
+
+    const cache = new Map<
+      WebGLProgram,
+      Map<string, WebGLUniformLocation | null>
+    >();
+    const loc = (program: WebGLProgram, uniform: string) => {
+      let known = cache.get(program);
+      if (!known) {
+        known = new Map();
+        cache.set(program, known);
+      }
+      let l = known.get(uniform);
+      if (l === undefined) {
+        l = gl.getUniformLocation(program, uniform);
+        known.set(uniform, l);
+      }
+      return l;
+    };
+
+    const geo = buildDebris(profile.debrisPerPlanet, mulberry32(77003));
+    const debrisVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, debrisVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, geo.data, gl.STATIC_DRAW);
+    const debrisIbo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, debrisIbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
+
+    collapse = {
+      blackHole,
+      infall,
+      debris,
+      loc,
+      debrisVbo,
+      debrisIbo,
+      debrisIndexCount: geo.indices.length,
+    };
   };
 
   // --- Buffers ---
@@ -1393,12 +1467,161 @@ export const createSolarWebGLRenderer = (
     gl.viewport(0, 0, canvas.width, canvas.height);
   };
 
+  const setCamera = (
+    { loc }: CollapsePrograms,
+    prog: WebGLProgram,
+    cam: SolarCamera,
+  ) => {
+    gl.useProgram(prog);
+    gl.uniform4f(loc(prog, "uCamTrig"), cam.cosY, cam.sinY, cam.cosP, cam.sinP);
+    gl.uniform4f(
+      loc(prog, "uProjInfo"),
+      cam.camDist,
+      cam.F,
+      cam.width,
+      cam.height,
+    );
+    gl.uniform1f(loc(prog, "uCy"), cam.cy);
+  };
+
+  /** Uniforms that place a planet (or its debris) on its decaying orbit. */
+  const setOrbit = (
+    { loc }: CollapsePrograms,
+    prog: WebGLProgram,
+    b: SolarBody,
+    { age, bornAt }: InfallState,
+  ) => {
+    const delay = infallDelay(b);
+    gl.uniform4f(
+      loc(prog, "uOrbit"),
+      b.orbit,
+      b.phase + (bornAt + delay) * b.speed,
+      b.speed,
+      age - delay,
+    );
+    gl.uniform4f(
+      loc(prog, "uPlane"),
+      Math.cos(b.inclination),
+      Math.sin(b.inclination),
+      Math.cos(b.ascendingNode),
+      Math.sin(b.ascendingNode),
+    );
+    gl.uniform1f(loc(prog, "uRadius"), b.size);
+    gl.uniform3fv(loc(prog, "uColorA"), b.colorA);
+    gl.uniform3fv(loc(prog, "uColorB"), b.colorB);
+    gl.uniform3fv(loc(prog, "uColorC"), b.colorC);
+  };
+
+  /** Planet bodies being stretched, cracked and eroded (opaque, depth-written). */
+  const drawInfallBodies = (
+    c: CollapsePrograms,
+    cam: SolarCamera,
+    bodies: SolarBody[],
+    state: SolarRenderState,
+    infall: InfallState,
+  ) => {
+    const { loc, infall: prog } = c;
+    setCamera(c, prog, cam);
+    gl.uniform3fv(loc(prog, "uDiskN"), diskNormal(cam));
+    gl.uniform1f(loc(prog, "uTime"), state.time);
+    gl.uniform1f(loc(prog, "uDark"), state.isDark ? 1 : 0);
+    gl.uniform1f(loc(prog, "uFocused"), 0);
+
+    const aPos = gl.getAttribLocation(prog, "aPos");
+    gl.bindBuffer(gl.ARRAY_BUFFER, sphereVbo);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIbo);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+    for (const b of bodies) {
+      const s = infallStages(infall.age - infallDelay(b));
+      if (s.u >= 1) {
+        continue;
+      }
+      setOrbit(c, prog, b, infall);
+      gl.uniform1f(loc(prog, "uSpin"), state.time * b.spinSpeed + b.seed);
+      gl.uniform1f(loc(prog, "uTilt"), b.tilt);
+      gl.uniform1f(loc(prog, "uSeed"), b.seed);
+      gl.uniform1f(loc(prog, "uPlanetType"), b.kind);
+      gl.uniform3fv(loc(prog, "uAtmoColor"), b.atmoColor);
+      gl.uniform1f(loc(prog, "uAtmoStrength"), b.atmoStrength * (1 - s.heat));
+      gl.uniform2f(loc(prog, "uShape"), s.stretch, s.thin);
+      gl.uniform1f(loc(prog, "uHeat"), s.heat);
+      gl.uniform1f(loc(prog, "uBroken"), s.broken);
+      const front = (infall.shockRadius - b.orbit) / 0.2;
+      gl.uniform1f(loc(prog, "uShock"), Math.exp(-front * front));
+      gl.drawElements(
+        gl.TRIANGLES,
+        sphere.indices.length,
+        gl.UNSIGNED_SHORT,
+        0,
+      );
+    }
+    gl.disableVertexAttribArray(aPos);
+  };
+
+  /** One side of the hole at a time: +1 behind it, -1 in front of it. */
+  const drawDebris = (
+    c: CollapsePrograms,
+    cam: SolarCamera,
+    bodies: SolarBody[],
+    infall: InfallState,
+    side: 1 | -1,
+  ) => {
+    const { loc, debris: prog } = c;
+    setCamera(c, prog, cam);
+    gl.uniform3fv(loc(prog, "uDiskN"), diskNormal(cam));
+    gl.uniform1f(loc(prog, "uSide"), side);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(
+      gl.SRC_ALPHA,
+      gl.ONE_MINUS_SRC_ALPHA,
+      gl.ONE,
+      gl.ONE_MINUS_SRC_ALPHA,
+    );
+
+    const attrs = [
+      gl.getAttribLocation(prog, "aCorner"),
+      gl.getAttribLocation(prog, "aRndA"),
+      gl.getAttribLocation(prog, "aRndB"),
+    ];
+    gl.bindBuffer(gl.ARRAY_BUFFER, c.debrisVbo);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, c.debrisIbo);
+    attrs.forEach((a, i) => {
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(
+        a,
+        i === 0 ? 2 : 4,
+        gl.FLOAT,
+        false,
+        DEBRIS_STRIDE * 4,
+        i === 0 ? 0 : i === 1 ? 8 : 24,
+      );
+    });
+    for (const b of bodies) {
+      const { u } = infallStages(infall.age - infallDelay(b));
+      if (u <= 0.05 || u >= 1.6) {
+        continue;
+      }
+      setOrbit(c, prog, b, infall);
+      gl.uniform1f(loc(prog, "uRinged"), b.ringed ? 1 : 0);
+      gl.drawElements(gl.TRIANGLES, c.debrisIndexCount, gl.UNSIGNED_SHORT, 0);
+    }
+    attrs.forEach((a) => gl.disableVertexAttribArray(a));
+  };
+
   const render = (
     cam: SolarCamera,
     bodies: SolarBody[],
     state: SolarRenderState,
   ) => {
     const darkFlag = state.isDark ? 1.0 : 0.0;
+    const bhIntensity = state.blackHoleIntensity ?? 0;
+    if (state.infall || bhIntensity > 0.005) {
+      prepareCollapse();
+    }
+    const infall = collapse ? state.infall : undefined;
 
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -1435,7 +1658,6 @@ export const createSolarWebGLRenderer = (
 
     const asteroidPull = state.asteroidPull ?? 0;
     const sunDecay = state.sunDecay ?? 0;
-    const bhIntensity = state.blackHoleIntensity ?? 0;
 
     // 3. Asteroid Belt dust (fades as Gargantua devours the belt)
     if (asteroidPull < 0.92) {
@@ -1515,7 +1737,12 @@ export const createSolarWebGLRenderer = (
       bodyPositions.push(pos);
       bodyScales.push(scale);
 
-      if (scale <= 0.005) {
+      // While falling in, only the moon is drawn here; the planet itself needs
+      // the tidal program below.
+      const loose = infall
+        ? infallStages(infall.age - infallDelay(b)).loose
+        : 0;
+      if (scale <= 0.005 || loose >= 1) {
         continue;
       }
 
@@ -1539,23 +1766,28 @@ export const createSolarWebGLRenderer = (
       gl.uniform1f(locs.planet.uAtmoStrength, b.atmoStrength);
       gl.uniform1f(locs.planet.uFocused, isFocused ? state.focusGlow : 0.0);
 
-      gl.drawElements(
-        gl.TRIANGLES,
-        sphere.indices.length,
-        gl.UNSIGNED_SHORT,
-        0,
-      );
+      if (!infall) {
+        gl.drawElements(
+          gl.TRIANGLES,
+          sphere.indices.length,
+          gl.UNSIGNED_SHORT,
+          0,
+        );
+      }
 
       // Orbiting natural moon
       if (b.moon) {
         const ma = b.moon.phase + state.time * b.moon.speed;
-        const mr = scaledR * b.moon.orbitRadius;
+        const mr = scaledR * b.moon.orbitRadius * (1 + loose * 0.9);
         const mx = pos[0] + Math.cos(ma) * mr;
         const my = pos[1] + Math.sin(ma) * mr * Math.sin(b.moon.inclination);
         const mz = pos[2] + Math.sin(ma) * mr * Math.cos(b.moon.inclination);
 
         gl.uniform3f(locs.planet.uPlanetCenter, mx, my, mz);
-        gl.uniform1f(locs.planet.uRadius, scaledR * b.moon.radius);
+        gl.uniform1f(
+          locs.planet.uRadius,
+          scaledR * b.moon.radius * (1 - loose),
+        );
         gl.uniform1f(locs.planet.uSpin, ma);
         gl.uniform1f(locs.planet.uTilt, 0.1);
         gl.uniform1f(locs.planet.uSeed, b.seed + 7.7);
@@ -1576,6 +1808,9 @@ export const createSolarWebGLRenderer = (
       }
     }
     gl.disableVertexAttribArray(locs.planet.aPos);
+    if (collapse && infall) {
+      drawInfallBodies(collapse, cam, bodies, state, infall);
+    }
 
     // --- 4c. 3D Tumbling Rocky Asteroid Belt (spirals inward when Gargantua pulls) ---
     if (asteroidPull < 0.98) {
@@ -1680,13 +1915,20 @@ export const createSolarWebGLRenderer = (
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];
       const scale = bodyScales[i];
-      if (!b.ringed || scale <= 0.005) {
+      const loose = infall
+        ? infallStages(infall.age - infallDelay(b)).loose
+        : 0;
+      if (!b.ringed || scale <= 0.005 || loose >= 1) {
         continue;
       }
       const pos = bodyPositions[i];
       const isFocused = state.focusedName === b.name;
       gl.uniform3f(locs.ring.uPlanetCenter, pos[0], pos[1], pos[2]);
-      gl.uniform1f(locs.ring.uPlanetRadius, b.size * scale);
+      gl.uniform1f(
+        locs.ring.uPlanetRadius,
+        b.size * scale * (1 + loose * 0.55),
+      );
+      gl.uniform1f(locs.ring.uFade, 1 - loose);
       gl.uniform1f(locs.ring.uTilt, b.tilt);
       gl.uniform3f(
         locs.ring.uRingColorA,
@@ -1748,7 +1990,11 @@ export const createSolarWebGLRenderer = (
     }
 
     // 7. Gargantua (Interstellar) — Real-Time Schwarzschild Geodesic Black Hole
-    if (bhIntensity > 0.005) {
+    if (collapse && infall) {
+      drawDebris(collapse, cam, bodies, infall, 1);
+    }
+    if (collapse && bhIntensity > 0.005) {
+      const { blackHole: prog, loc } = collapse;
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
@@ -1758,32 +2004,21 @@ export const createSolarWebGLRenderer = (
       // Camera slightly above the equatorial plane (~5.5 deg) so the dark upper sphere is clearly exposed!
       const tiltAngle = 0.098 + (cam.sinP - 0.65) * 0.03;
 
-      gl.useProgram(blackHoleProg);
-      gl.uniform4f(
-        locs.blackHole.uCamTrig,
-        cam.cosY,
-        cam.sinY,
-        cam.cosP,
-        cam.sinP,
-      );
-      gl.uniform4f(
-        locs.blackHole.uProjInfo,
-        cam.camDist,
-        cam.F,
-        cam.width,
-        cam.height,
-      );
-      gl.uniform1f(locs.blackHole.uCy, cam.cy);
-      gl.uniform1f(locs.blackHole.uSize, bhSize);
-      gl.uniform1f(locs.blackHole.uTime, state.time);
-      gl.uniform1f(locs.blackHole.uIntensity, bhIntensity);
-      gl.uniform1f(locs.blackHole.uTiltAngle, tiltAngle);
+      setCamera(collapse, prog, cam);
+      gl.uniform1f(loc(prog, "uSize"), bhSize);
+      gl.uniform1f(loc(prog, "uTime"), state.time);
+      gl.uniform1f(loc(prog, "uIntensity"), bhIntensity);
+      gl.uniform1f(loc(prog, "uTiltAngle"), tiltAngle);
 
+      const aQuad = gl.getAttribLocation(prog, "aQuad");
       gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-      gl.enableVertexAttribArray(locs.blackHole.aQuad);
-      gl.vertexAttribPointer(locs.blackHole.aQuad, 2, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(aQuad);
+      gl.vertexAttribPointer(aQuad, 2, gl.FLOAT, false, 0, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      gl.disableVertexAttribArray(locs.blackHole.aQuad);
+      gl.disableVertexAttribArray(aQuad);
+    }
+    if (collapse && infall) {
+      drawDebris(collapse, cam, bodies, infall, -1);
     }
 
     gl.depthMask(true);
@@ -1798,8 +2033,14 @@ export const createSolarWebGLRenderer = (
       pointsProg,
       nebulaProg,
       asteroidProg,
-      blackHoleProg,
-    ].forEach((p) => gl.deleteProgram(p));
+      collapse?.blackHole,
+      collapse?.infall,
+      collapse?.debris,
+    ].forEach((p) => {
+      if (p) {
+        gl.deleteProgram(p);
+      }
+    });
     [
       sphereVbo,
       sphereIbo,
@@ -1820,6 +2061,8 @@ export const createSolarWebGLRenderer = (
       astOrbitVbo,
       astSpinVbo,
       astColorVbo,
+      collapse?.debrisVbo,
+      collapse?.debrisIbo,
     ].forEach((b) => {
       if (b) {
         gl.deleteBuffer(b);
@@ -1827,5 +2070,5 @@ export const createSolarWebGLRenderer = (
     });
   };
 
-  return { profile, resize, render, dispose };
+  return { profile, resize, prepareCollapse, render, dispose };
 };
